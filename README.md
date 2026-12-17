@@ -54,8 +54,8 @@ Enquanto os itens são aplicados, a janela continua respondendo e mostra:
 |-----|--------------|-----------|
 | **Visão geral** | Windows e prazo de suporte, compatibilidade com Windows 11, processador, memória, tempo de inicialização, discos (HD ou SSD, saúde, SMART, temperatura, desgaste), espaço livre, antivírus, firewall, Windows Update, PATH | Mostra um resumo com o que é **urgente** e o que merece **atenção**. Tem botões de manutenção (veja abaixo) |
 | **Apps pré-instalados** | Apps da Microsoft Store (Notícias, Clima, Xbox, Solitaire, Clipchamp, Copilot, Candy Crush...). Apps fora da lista de conhecidos aparecem com o nome do menu Iniciar | Remove o app e impede que volte em contas novas |
-| **Programas instalados** | Programas tradicionais (o mesmo que "Adicionar ou remover programas") | Abre o desinstalador de cada programa, um por vez |
-| **Inicialização** | Programas que abrem sozinhos ao ligar o PC | Desativa ou reativa, igual ao Gerenciador de Tarefas. O programa continua instalado |
+| **Programas instalados** | Programas tradicionais (o mesmo que "Adicionar ou remover programas") | Abre o desinstalador de cada programa, um por vez. Programas "fantasma" (o desinstalador não existe mais) aparecem com **Remover da lista**, que apaga só a entrada que sobrou no registro |
+| **Inicialização** | Programas que abrem sozinhos ao ligar o PC | Desativa ou reativa, igual ao Gerenciador de Tarefas. O programa continua instalado. Entradas que apontam para um programa que não existe mais aparecem com **Remover entrada** |
 | **Serviços** | Serviços desnecessários (telemetria, Xbox, Fax, Mapas...) | Desativa ou volta ao padrão do Windows |
 | **Tarefas agendadas** | Tarefas de telemetria e atualizadores de outros programas | Desativa ou reativa |
 | **Privacidade e ajustes** | Telemetria, ID de anúncio, propagandas, apps instalados sozinhos, Widgets, Bing no Iniciar, Game DVR, IA, **plano de energia Alto desempenho**, **efeitos visuais leves**, transparência, **limpeza automática mensal**, **atalhos de acessibilidade** (o aviso das Teclas de Aderência ao apertar Shift 5 vezes), **apps de fabricantes instalados sozinhos**, **extensões dos arquivos** e, no Windows 11, **"Finalizar tarefa"** na barra e **menu de contexto clássico** | Aplica ou reverte cada ajuste |
@@ -148,9 +148,10 @@ Apps essenciais, como Microsoft Store, Segurança do Windows, codecs de vídeo e
 ## Segurança e como desfazer
 
 - **Ponto de restauração:** a opção "Criar ponto de restauração antes" vem marcada. Se os serviços necessários estiverem desativados ou a Proteção do Sistema estiver desligada, o programa pergunta se pode religá-los (limitando a 5% do disco).
-- **Backup do registro:** antes de aplicar, as chaves que serão alteradas (ajustes, serviços e inicialização) são exportadas para uma pasta `backup-registro-AAAAMMDD-HHMMSS`. Para voltar, dê dois cliques no `.reg`.
+- **Backup do registro:** antes de aplicar, as chaves que serão alteradas (ajustes, serviços, inicialização e entradas de programas fantasma) são exportadas para uma pasta `backup-registro-AAAAMMDD-HHMMSS`. Para voltar, dê dois cliques no `.reg`.
 - **Reversível pelo próprio programa:** Inicialização, Serviços, Tarefas e Ajustes. Clique em **Analisar novamente**: os itens já otimizados aparecem como **Já otimizado**, com a ação **Desfazer (reativar)** ou **Desfazer (reverter)**.
 - **Arquivos grandes:** por padrão vão para a Lixeira e podem ser recuperados até ela ser esvaziada. Com **Excluir definitivamente** marcado (pede confirmação), são apagados de vez e **não** podem ser recuperados.
+- **Entradas quebradas:** o Otimizador **não** é um "limpador de registro" genérico (a própria Microsoft não recomenda esse tipo de ferramenta). Ele só remove entradas que comprovadamente apontam para algo que não existe mais: inicialização com o programa apagado e programas fantasma na lista de desinstalação. O caminho é conferido também nas pastas de 32 bits antes de considerar quebrado, e as chaves vão para o backup acima.
 - **Não reversível:** apps removidos (reinstale pela Microsoft Store), programas desinstalados (reinstale pelo instalador) e a limpeza de disco.
 
 ## Limpeza automática mensal
