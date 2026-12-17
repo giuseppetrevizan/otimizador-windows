@@ -91,6 +91,10 @@ Itens que não existem no outro PC ou que já estão otimizados são ignorados.
 | **Recomendado** (verde) | Seguro para a maioria das pessoas. Já vem marcado |
 | **Opcional** (cinza) | Depende do seu uso (ex.: Teams, Spotify, OneDrive). Vem desmarcado |
 | **Cuidado** (vermelho, linha rosada) | Pode fazer falta: drivers, bibliotecas, impressora, Bluetooth, Fotos, Calculadora... Nunca vem marcado, e "Marcar todos" também não marca esses |
+| **Já otimizado** (verde, linha cinza no fim da lista) | Já foi feito numa execução anterior. Nunca vem marcado. Marcar esse item **desfaz** a otimização, por isso o programa pede confirmação |
+| **Já limpo** / **Já vazia** | A pasta tem menos de 20 MB (ou a Lixeira está vazia): não vale a pena limpar agora |
+
+Embaixo de cada aba aparece um resumo, por exemplo "2 recomendado(s) pendente(s) | 9 já otimizado(s)". Se tudo já foi feito, **Marcar recomendados** avisa que não há nada pendente.
 
 Apps essenciais, como Microsoft Store, Segurança do Windows, codecs de vídeo e imagem e bibliotecas do sistema, **não aparecem na lista** para não serem removidos por engano.
 
@@ -98,7 +102,7 @@ Apps essenciais, como Microsoft Store, Segurança do Windows, codecs de vídeo e
 
 - **Ponto de restauração:** a opção "Criar ponto de restauração antes" vem marcada. Se os serviços necessários estiverem desativados ou a Proteção do Sistema estiver desligada, o programa pergunta se pode religá-los (limitando a 5% do disco).
 - **Backup do registro:** antes de aplicar, as chaves que serão alteradas (ajustes, serviços e inicialização) são exportadas para uma pasta `backup-registro-AAAAMMDD-HHMMSS`. Para voltar, dê dois cliques no `.reg`.
-- **Reversível pelo próprio programa:** Inicialização, Serviços, Tarefas e Ajustes. Clique em **Analisar novamente**: os itens já otimizados aparecem com a ação **Reativar** ou **Reverter**.
+- **Reversível pelo próprio programa:** Inicialização, Serviços, Tarefas e Ajustes. Clique em **Analisar novamente**: os itens já otimizados aparecem como **Já otimizado**, com a ação **Desfazer (reativar)** ou **Desfazer (reverter)**.
 - **Arquivos grandes:** vão para a Lixeira e podem ser recuperados até ela ser esvaziada.
 - **Não reversível:** apps removidos (reinstale pela Microsoft Store), programas desinstalados (reinstale pelo instalador) e a limpeza de disco.
 
@@ -118,7 +122,7 @@ Algumas etapas demoram: a análise inicial (principalmente "Arquivos grandes"), 
 Alguns itens são protegidos pelo próprio Windows e não aceitam alteração. Os outros itens continuam sendo aplicados normalmente. O motivo aparece na aba Registro.
 
 **Desativei algo e senti falta**
-Abra o Otimizador de novo. O item aparece com a ação **Reativar** ou **Reverter**: marque e aplique.
+Abra o Otimizador de novo. O item aparece como **Já otimizado**, no fim da lista da aba: marque, confirme que quer desfazer e aplique.
 
 **Apps falham com o erro `0x80070002`**
 Isso costuma acontecer em computadores que já tiveram uma conta de usuário apagada. Os apps continuam "registrados" nessa conta que não existe mais, e o Windows cancela a remoção geral. O Otimizador contorna sozinho: se a remoção geral falhar, ele remove o app conta por conta, só nas contas que existem. Também deixa de mostrar apps que só restam na conta apagada.
