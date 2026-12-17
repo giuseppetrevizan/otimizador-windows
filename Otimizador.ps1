@@ -55,6 +55,7 @@ $CorTexto  = [System.Drawing.Color]::FromArgb(30, 30, 30)
 $CorSuave  = [System.Drawing.Color]::FromArgb(110, 110, 110)
 $CorTitulo = [System.Drawing.Color]::FromArgb(28, 44, 70)
 $CorFundoCuidado = [System.Drawing.Color]::FromArgb(255, 243, 243)
+$CorFundoFeito   = [System.Drawing.Color]::FromArgb(242, 248, 244)
 
 # Pastas que o PATH do sistema precisa ter (padrão do Windows)
 $PathPadrao = @(
@@ -417,17 +418,32 @@ function Ordem-Nivel($nivel) {
 }
 
 function Novo-Item($tipo, $id, $nome, $desc, $info, $acao, $nivel, $marcar, $dados) {
+    # Acao "Reativar"/"Reverter" significa que o item JÁ está otimizado:
+    # a única coisa a fazer com ele seria desfazer a otimização.
+    $otimizado = (@('Reativar', 'Reverter') -contains $acao)
+    $estado = $null
+    if ($otimizado) { $estado = 'Já otimizado' }
     [pscustomobject]@{
         Tipo = $tipo; Id = $id; Nome = $nome; Descricao = $desc; Info = $info
-        Acao = $acao; Nivel = $nivel; Marcar = [bool]$marcar; Dados = $dados
+        Acao = $acao; Nivel = $nivel; Marcar = ([bool]$marcar -and -not $otimizado); Dados = $dados
+        Otimizado = $otimizado; Estado = $estado
     }
 }
 
-function Msg($texto, $botoes = 'OK', $icone = 'Information') {
+# Item de limpeza de pasta: abaixo de 20 MB não vale a pena e aparece como "Já limpo"
+function Novo-ItemLimpeza($id, $nome, $desc, [int64]$tam, $acao, $nivel, [bool]$marcar, [int64]$minimo = 20MB) {
+    $limpo = ($tam -lt $minimo)
+    $it = Novo-Item 'Limpeza' $id $nome $desc (Format-Tam $tam) $acao $nivel ($marcar -and -not $limpo) $null
+    if ($limpo) { $it.Estado = 'Já limpo' }
+    return $it
+}
+
+function Msg($texto, $botoes = 'OK', $icone = 'Information', [int]$botaoPadrao = 1) {
     $b = [System.Windows.Forms.MessageBoxButtons]$botoes
     $i = [System.Windows.Forms.MessageBoxIcon]$icone
-    if ($script:Form) { return [System.Windows.Forms.MessageBox]::Show($script:Form, $texto, $TituloApp, $b, $i) }
-    return [System.Windows.Forms.MessageBox]::Show($texto, $TituloApp, $b, $i)
+    $d = [System.Windows.Forms.MessageBoxDefaultButton]('Button{0}' -f $botaoPadrao)
+    if ($script:Form) { return [System.Windows.Forms.MessageBox]::Show($script:Form, $texto, $TituloApp, $b, $i, $d) }
+    return [System.Windows.Forms.MessageBox]::Show($texto, $TituloApp, $b, $i, $d)
 }
 
 function Iniciar-Log {
@@ -1105,7 +1121,7 @@ function Get-ItensAjustes {
                 }
             }
         }
-        if ($aplicado) { $info = 'Já otimizado'; $acao = 'Reverter' } else { $info = 'Padrão do Windows'; $acao = 'Aplicar' }
+        if ($aplicado) { $info = 'Aplicado'; $acao = 'Reverter' } else { $info = 'Padrão do Windows'; $acao = 'Aplicar' }
         $itens += Novo-Item 'Ajuste' $a.Id $a.Nome $desc $info $acao $nivel ((-not $aplicado) -and $nivel -eq 'Recomendado') $a
     }
     return $itens
@@ -1113,17 +1129,18 @@ function Get-ItensAjustes {
 
 function Get-ItensLimpeza {
     $itens = @()
-    $itens += Novo-Item 'Limpeza' 'TempUser' 'Temporários do usuário' 'Arquivos que os programas deixam para trás.' (Format-Tam (Get-TamPasta $env:TEMP)) 'Limpar' 'Recomendado' $true $null
-    $itens += Novo-Item 'Limpeza' 'TempWin' 'Temporários do Windows' 'Pasta Windows\Temp.' (Format-Tam (Get-TamPasta (Join-Path $env:windir 'Temp'))) 'Limpar' 'Recomendado' $true $null
-    $itens += Novo-Item 'Limpeza' 'WU' 'Downloads do Windows Update' 'Instaladores de atualizações já aplicadas.' (Format-Tam (Get-TamPasta (Join-Path $env:windir 'SoftwareDistribution\Download'))) 'Limpar' 'Recomendado' $true $null
-    $itens += Novo-Item 'Limpeza' 'DO' 'Cache de Otimização de Entrega' 'Cópias de atualizações compartilhadas com outros PCs.' (Format-Tam (Get-TamPasta (Join-Path $env:windir 'ServiceProfiles\NetworkService\AppData\Local\Microsoft\Windows\DeliveryOptimization\Cache'))) 'Limpar' 'Recomendado' $true $null
+    $itens += Novo-ItemLimpeza 'TempUser' 'Temporários do usuário' 'Arquivos que os programas deixam para trás.' (Get-TamPasta $env:TEMP) 'Limpar' 'Recomendado' $true
+    $itens += Novo-ItemLimpeza 'TempWin' 'Temporários do Windows' 'Pasta Windows\Temp.' (Get-TamPasta (Join-Path $env:windir 'Temp')) 'Limpar' 'Recomendado' $true
+    $itens += Novo-ItemLimpeza 'WU' 'Downloads do Windows Update' 'Instaladores de atualizações já aplicadas.' (Get-TamPasta (Join-Path $env:windir 'SoftwareDistribution\Download')) 'Limpar' 'Recomendado' $true
+    $itens += Novo-ItemLimpeza 'DO' 'Cache de Otimização de Entrega' 'Cópias de atualizações compartilhadas com outros PCs.' (Get-TamPasta (Join-Path $env:windir 'ServiceProfiles\NetworkService\AppData\Local\Microsoft\Windows\DeliveryOptimization\Cache')) 'Limpar' 'Recomendado' $true
     $wer = [int64]0
     foreach ($p in @('ReportArchive', 'ReportQueue')) { $wer += Get-TamPasta (Join-Path $env:ProgramData "Microsoft\Windows\WER\$p") }
-    $itens += Novo-Item 'Limpeza' 'WER' 'Relatórios de erro' 'Relatórios de travamentos antigos.' (Format-Tam $wer) 'Limpar' 'Recomendado' $true $null
+    $itens += Novo-ItemLimpeza 'WER' 'Relatórios de erro' 'Relatórios de travamentos antigos.' $wer 'Limpar' 'Recomendado' $true
     $nav = [int64]0
     foreach ($p in @(Get-PastasCacheNavegador)) { $nav += Get-TamPasta $p }
-    $itens += Novo-Item 'Limpeza' 'Navegadores' 'Cache dos navegadores' 'Cache do Chrome, Edge, Brave e Firefox. Senhas, histórico e logins NÃO são apagados. Feche o navegador antes para limpar tudo.' (Format-Tam $nav) 'Limpar' 'Opcional' $false $null
-    $itens += Novo-Item 'Limpeza' 'Lixeira' 'Lixeira' 'Apaga de vez o que está na lixeira.' (Format-Tam (Get-TamPasta (Join-Path $env:SystemDrive '$Recycle.Bin'))) 'Esvaziar' 'Opcional' $false $null
+    $itens += Novo-ItemLimpeza 'Navegadores' 'Cache dos navegadores' 'Cache do Chrome, Edge, Brave e Firefox. Senhas, histórico e logins NÃO são apagados. Feche o navegador antes para limpar tudo.' $nav 'Limpar' 'Opcional' $false
+    $itens += Novo-ItemLimpeza 'Lixeira' 'Lixeira' 'Apaga de vez o que está na lixeira.' (Get-TamPasta (Join-Path $env:SystemDrive '$Recycle.Bin')) 'Esvaziar' 'Opcional' $false 1MB
+    if ($itens[-1].Estado) { $itens[-1].Estado = 'Já vazia' }
 
     $recall = Join-Path $env:LOCALAPPDATA 'CoreAIPlatform.00'
     $temRecall = $false
@@ -1508,6 +1525,7 @@ if (-not $principalAtual.IsInRole([Security.Principal.WindowsBuiltInRole]::Admin
 $script:Grades = [ordered]@{}
 $script:Abas = @{}
 $script:TitulosAbas = @{}
+$script:Resumos = @{}
 $script:Preenchendo = $false
 $script:Provisionados = $null
 $script:Perfis = @{}
@@ -1584,18 +1602,14 @@ function Nova-Grade {
     # Clique em qualquer parte da linha (inclusive na caixinha) marca/desmarca
     $g.Add_CellClick({
         param($s, $e)
-        if ($e.RowIndex -ge 0 -and $e.ColumnIndex -ge 0) {
-            $cel = $s.Rows[$e.RowIndex].Cells['Sel']
-            $cel.Value = -not [bool]$cel.Value
-        }
+        if ($e.RowIndex -ge 0 -and $e.ColumnIndex -ge 0) { Alternar-Linha $s.Rows[$e.RowIndex] }
     })
     # Barra de espaço marca/desmarca a linha atual
     $g.Add_KeyDown({
         param($s, $e)
         if ($e.KeyCode -eq [System.Windows.Forms.Keys]::Space -and $s.CurrentRow) {
-            $cel = $s.CurrentRow.Cells['Sel']
-            $cel.Value = -not [bool]$cel.Value
             $e.Handled = $true
+            Alternar-Linha $s.CurrentRow
         }
     })
     # Duplo clique num arquivo grande abre a pasta dele
@@ -1610,15 +1624,41 @@ function Nova-Grade {
     return $g
 }
 
+function Alternar-Linha($linha) {
+    $cel = $linha.Cells['Sel']
+    $novo = -not [bool]$cel.Value
+    $it = $linha.Tag
+    if ($novo -and $it -and $it.Otimizado) {
+        if ($it.Acao -eq 'Reverter') { $efeito = 'voltar ao padrão do Windows' } else { $efeito = 'reativar' }
+        $texto = ("""{0}"" já está otimizado.`r`n`r`nMarcar este item vai DESFAZER a otimização ({1}).`r`n`r`nMarcar mesmo assim?" -f $it.Nome, $efeito)
+        if ((Msg $texto 'YesNo' 'Warning' 2) -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+    }
+    $cel.Value = $novo
+}
+
 function Preencher-Grade($grade, $itens) {
+    if (-not $script:FonteEstado) { $script:FonteEstado = New-Object System.Drawing.Font('Segoe UI', 9, [System.Drawing.FontStyle]::Bold) }
     $script:Preenchendo = $true
     $grade.Rows.Clear()
-    foreach ($it in @($itens)) {
-        if (-not $it) { continue }
-        $i = $grade.Rows.Add($it.Marcar, $it.Nome, $it.Descricao, $it.Info, $it.Acao, $it.Nivel)
+    $todos = @(@($itens) | Where-Object { $_ })
+    # O que ainda falta fazer vem primeiro; o que já está otimizado vai para o fim
+    $ordenados = @($todos | Where-Object { -not $_.Estado }) + @($todos | Where-Object { $_.Estado })
+    foreach ($it in $ordenados) {
+        $acaoTxt = $it.Acao
+        if ($it.Otimizado) { $acaoTxt = 'Desfazer ({0})' -f $it.Acao.ToLower() }
+        $recTxt = $it.Nivel
+        if ($it.Estado) { $recTxt = $it.Estado }
+        $i = $grade.Rows.Add($it.Marcar, $it.Nome, $it.Descricao, $it.Info, $acaoTxt, $recTxt)
         $linha = $grade.Rows[$i]
         $linha.Tag = $it
         $cel = $linha.Cells['Nivel']
+        if ($it.Estado) {
+            $linha.DefaultCellStyle.ForeColor = $CorSuave
+            $linha.DefaultCellStyle.BackColor = $CorFundoFeito
+            $cel.Style.ForeColor = $CorOk
+            $cel.Style.Font = $script:FonteEstado
+            continue
+        }
         switch ($it.Nivel) {
             'Recomendado' { $cel.Style.ForeColor = $CorOk }
             'Cuidado'     { $cel.Style.ForeColor = $CorRuim; $linha.DefaultCellStyle.BackColor = $CorFundoCuidado }
@@ -1630,20 +1670,31 @@ function Preencher-Grade($grade, $itens) {
 
 function Marcar-Grade($grade, $modo) {
     $script:Preenchendo = $true
+    $marcados = 0; $feitos = 0
     foreach ($r in $grade.Rows) {
         switch ($modo) {
-            'rec'    { $r.Cells['Sel'].Value = [bool]$r.Tag.Marcar }
-            'todos'  { $r.Cells['Sel'].Value = (($r.Tag.Nivel -ne 'Cuidado') -and (@('Reativar', 'Reverter') -notcontains $r.Tag.Acao)) }
-            default  { $r.Cells['Sel'].Value = $false }
+            'rec'    { $v = [bool]$r.Tag.Marcar }
+            'todos'  { $v = (($r.Tag.Nivel -ne 'Cuidado') -and -not $r.Tag.Estado) }
+            default  { $v = $false }
         }
+        $r.Cells['Sel'].Value = $v
+        if ($v) { $marcados++ }
+        if ($r.Tag.Estado) { $feitos++ }
     }
     $script:Preenchendo = $false
     Atualizar-Contagem
+    if ($modo -ne 'nenhum' -and $marcados -eq 0) {
+        if ($feitos -gt 0) {
+            Msg ("Nada para marcar: {0} item(ns) desta aba já estão otimizados e não há outros pendentes." -f $feitos) | Out-Null
+        } elseif ($grade.Rows.Count -gt 0) {
+            Msg 'Esta aba não tem itens recomendados. Marque à mão só o que você tem certeza de que não usa.' | Out-Null
+        }
+    }
 }
 
 function Marcar-PorPerfil([string]$perfil, [string]$aba, $it) {
     # Nunca marca automaticamente: desfazer otimizações, itens "Cuidado" e arquivos
-    if (@('Reativar', 'Reverter') -contains $it.Acao) { return $false }
+    if ($it.Estado) { return $false }     # já otimizado / já limpo
     if ($it.Nivel -eq 'Cuidado') { return $false }
     if ($aba -eq 'Arquivos') { return $false }
     if ($aba -eq 'Programas') { return [bool]$it.Marcar }
@@ -1686,9 +1737,25 @@ function Atualizar-Contagem {
     foreach ($k in @($script:Grades.Keys)) {
         $g = $script:Grades[$k]
         $n = 0
-        foreach ($r in $g.Rows) { if ($r.Cells['Sel'].Value -eq $true) { $n++ } }
+        $feitos = 0; $pendentes = 0
+        foreach ($r in $g.Rows) {
+            if ($r.Cells['Sel'].Value -eq $true) { $n++ }
+            if ($r.Tag.Estado) { $feitos++ } elseif ($r.Tag.Nivel -eq 'Recomendado') { $pendentes++ }
+        }
         $script:Abas[$k].Text = '{0} ({1}/{2})' -f $script:TitulosAbas[$k], $n, $g.Rows.Count
         $total += $n
+        $lbl = $script:Resumos[$k]
+        if ($lbl) {
+            if ($g.Rows.Count -eq 0) {
+                $lbl.Text = ''
+            } elseif ($feitos -gt 0 -and $pendentes -eq 0) {
+                $lbl.Text = ('Tudo o que é recomendado nesta aba já foi feito ({0} item(ns) já otimizado(s)).' -f $feitos)
+                $lbl.ForeColor = $CorOk
+            } else {
+                $lbl.Text = ('{0} recomendado(s) pendente(s)   |   {1} já otimizado(s)' -f $pendentes, $feitos)
+                $lbl.ForeColor = $CorSuave
+            }
+        }
     }
     Set-Status ('{0} item(ns) selecionado(s)   |   Espaço livre em {1} {2}' -f $total, $env:SystemDrive, (Format-Tam (Get-Livre)))
 }
@@ -1739,6 +1806,11 @@ function Nova-Aba($chave, $titulo, $dica) {
         $btn.Add_Click({ Marcar-Grade $this.Tag.Grade $this.Tag.Modo })
         $barra.Controls.Add($btn)
     }
+    $resumo = New-Object System.Windows.Forms.Label
+    $resumo.AutoSize = $true
+    $resumo.Margin = New-Object System.Windows.Forms.Padding(16, 9, 0, 0)
+    $barra.Controls.Add($resumo)
+    $script:Resumos[$chave] = $resumo
 
     $aba.Controls.Add($grade)
     $aba.Controls.Add($lbl)
@@ -1922,10 +1994,14 @@ function Aplicar-Selecionados {
     if ($sel.Contains('Arquivos'))  { $linhas += 'Os arquivos vão para a Lixeira (dá para recuperar).' }
     $cuidado = @($sel.Values | ForEach-Object { $_ } | Where-Object { $_.Nivel -eq 'Cuidado' }).Count
     if ($cuidado -gt 0) { $linhas += ('ATENÇÃO: {0} item(ns) marcado(s) como "Cuidado".' -f $cuidado) }
+    $desfazer = @($sel.Values | ForEach-Object { $_ } | Where-Object { $_.Otimizado })
+    if ($desfazer.Count -gt 0) {
+        $linhas += ('ATENÇÃO: {0} item(ns) vão DESFAZER otimizações já feitas: {1}' -f $desfazer.Count, ((@($desfazer | Select-Object -First 5 | ForEach-Object { $_.Nome })) -join ', '))
+    }
     $linhas += ''
     $linhas += 'Continuar?'
     $icone = 'Question'
-    if ($cuidado -gt 0) { $icone = 'Warning' }
+    if ($cuidado -gt 0 -or $desfazer.Count -gt 0) { $icone = 'Warning' }
     if ((Msg ($linhas -join [Environment]::NewLine) 'YesNo' $icone) -ne [System.Windows.Forms.DialogResult]::Yes) { return }
 
     $script:LogArq = Join-Path $PastaApp ('otimizador-{0:yyyyMMdd-HHmmss}.log' -f (Get-Date))
@@ -2007,7 +2083,7 @@ try {
     $lblTitulo.Location = New-Object System.Drawing.Point(16, 8)
     $lblTitulo.AutoSize = $true
     $lblSub = New-Object System.Windows.Forms.Label
-    $lblSub.Text = 'Comece pela Visão geral. Depois marque, em cada aba, o que deseja remover, desativar ou limpar e clique em "Aplicar selecionados". Os itens "Recomendado" já vêm marcados.'
+    $lblSub.Text = 'Comece pela Visão geral. Depois marque o que deseja remover, desativar ou limpar e clique em "Aplicar selecionados". Recomendados já vêm marcados; o que já foi feito aparece como "Já otimizado".'
     $lblSub.ForeColor = [System.Drawing.Color]::FromArgb(200, 210, 225)
     $lblSub.Location = New-Object System.Drawing.Point(18, 40)
     $lblSub.AutoSize = $true
