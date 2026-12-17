@@ -1,0 +1,54 @@
+name: Relatar problema
+description: Algo não funcionou como deveria
+title: "[Problema] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Obrigado por relatar! Quanto mais detalhes, mais rápido dá para corrigir.
+        **Antes de colar o relatório e o log, confira se eles não têm nada que você não queira tornar público.**
+  - type: textarea
+    id: descricao
+    attributes:
+      label: O que aconteceu?
+      description: Descreva o problema e o que você esperava que acontecesse.
+    validations:
+      required: true
+  - type: textarea
+    id: passos
+    attributes:
+      label: Como reproduzir
+      description: Que aba, quais itens marcados, que botão clicou...
+      placeholder: |
+        1. Abri o Otimizador.exe
+        2. Na aba Apps pré-instalados marquei...
+        3. Cliquei em Aplicar selecionados
+  - type: dropdown
+    id: forma
+    attributes:
+      label: Como você abriu o programa?
+      options:
+        - Otimizador.exe
+        - Otimizador.cmd (zip)
+        - SilenciarDefender.cmd
+        - LimparIA.cmd
+    validations:
+      required: true
+  - type: input
+    id: versao
+    attributes:
+      label: Versão do Otimizador
+      placeholder: "ex.: v0.1.0-beta"
+  - type: textarea
+    id: relatorio
+    attributes:
+      label: Relatório da Visão geral
+      description: Na aba Visão geral, clique em "Copiar relatório" e cole aqui.
+      render: text
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: Conteúdo do arquivo otimizador-AAAAMMDD-HHMMSS.log (pasta do programa) ou da aba Registro.
+      render: text

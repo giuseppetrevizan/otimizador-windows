@@ -1,0 +1,43 @@
+name: Sugestão
+description: Sugerir um app, serviço, ajuste ou melhoria
+title: "[Sugestão] "
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: tipo
+    attributes:
+      label: Tipo de sugestão
+      options:
+        - App pré-instalado para remover
+        - Serviço para desativar
+        - Tarefa agendada para desativar
+        - Ajuste de privacidade / desempenho
+        - Item de limpeza de disco
+        - Melhoria na interface ou no diagnóstico
+        - Outro
+    validations:
+      required: true
+  - type: textarea
+    id: item
+    attributes:
+      label: Qual item?
+      description: Nome exato do pacote, serviço, tarefa ou chave do registro (se souber).
+      placeholder: "ex.: Microsoft.BingNews  /  serviço DiagTrack  /  HKCU:\\Software\\..."
+    validations:
+      required: true
+  - type: textarea
+    id: motivo
+    attributes:
+      label: Por que vale a pena?
+      description: O que ele faz e o que melhora ao remover/desativar.
+    validations:
+      required: true
+  - type: dropdown
+    id: risco
+    attributes:
+      label: Pode fazer falta para alguém?
+      options:
+        - Não, é seguro para quase todo mundo (Recomendado)
+        - Depende do uso (Opcional)
+        - Sim, pode quebrar algo (Cuidado)
+        - Não sei
