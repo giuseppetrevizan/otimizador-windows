@@ -3,6 +3,12 @@ name: Release
 # Ao enviar uma tag (ex.: git tag v0.1.0-beta && git push origin v0.1.0-beta),
 # gera o Otimizador.exe e o zip e publica na página de Releases.
 # Tags com hífen (v0.1.0-beta, v1.0.0-rc1) viram "pré-lançamento".
+#
+# Assinatura digital (SignPath Foundation): fica desligada até existir a
+# variável do repositório SIGNPATH_ORGANIZATION_ID e o segredo
+# SIGNPATH_API_TOKEN (Settings -> Secrets and variables -> Actions).
+# A SignPath pede aprovação manual de cada assinatura no site dela; o job
+# espera até 5 horas por essa aprovação.
 
 on:
   push:
@@ -15,8 +21,10 @@ jobs:
   release:
     name: Gerar executável e publicar
     runs-on: windows-latest
+    timeout-minutes: 330
     env:
       TAG: ${{ github.ref_name }}
+      SIGNPATH_ORGANIZATION_ID: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
     steps:
       - uses: actions/checkout@v5
 
@@ -43,12 +51,50 @@ jobs:
             -version $versao
           if (-not (Test-Path 'Otimizador.exe')) { throw 'Otimizador.exe nao foi gerado' }
 
+      - name: Enviar executável para assinatura
+        id: sem-assinatura
+        if: env.SIGNPATH_ORGANIZATION_ID != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: otimizador-sem-assinatura
+          path: Otimizador.exe
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Assinar na SignPath (aguarda a aprovação)
+        if: env.SIGNPATH_ORGANIZATION_ID != ''
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: otimizador-windows
+          signing-policy-slug: release-signing
+          github-artifact-id: ${{ steps.sem-assinatura.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 18000
+          output-artifact-directory: assinado
+
+      - name: Conferir a assinatura
+        if: env.SIGNPATH_ORGANIZATION_ID != ''
+        shell: powershell
+        run: |
+          Copy-Item 'assinado\Otimizador.exe' 'Otimizador.exe' -Force
+          $assinatura = Get-AuthenticodeSignature 'Otimizador.exe'
+          if ($assinatura.Status -ne 'Valid') { throw ('Assinatura invalida: {0} {1}' -f $assinatura.Status, $assinatura.StatusMessage) }
+          Write-Host ('Assinado por: {0}' -f $assinatura.SignerCertificate.Subject)
+          Add-Content -Path $env:GITHUB_ENV -Value 'ASSINADO=1'
+
       - name: Montar zip e notas da versão
         # pwsh 7: le o script temporario como UTF-8 (o PS 5.1 corromperia os acentos)
         shell: pwsh
         run: |
           $zip = "otimizador-windows-$env:TAG.zip"
-          Compress-Archive -Path Otimizador.cmd, Otimizador.ps1, SilenciarDefender.cmd, LimparIA.cmd, LimparIA.ps1, README.md, LICENSE -DestinationPath $zip
+          Compress-Archive -Path Otimizador.cmd, Otimizador.ps1, README.md, LICENSE -DestinationPath $zip
+          if ($env:ASSINADO -eq '1') {
+            $aviso = '> O executável é assinado digitalmente. Free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org).'
+          } else {
+            $aviso = '> O executável não tem assinatura digital, então o Windows pode mostrar "O Windows protegeu o computador" (clique em **Mais informações → Executar assim mesmo**) e alguns antivírus podem desconfiar dele. Se preferir, use o zip: é o mesmo programa, em texto que dá para ler.'
+          }
           $hashExe = (Get-FileHash 'Otimizador.exe' -Algorithm SHA256).Hash
           $hashZip = (Get-FileHash $zip -Algorithm SHA256).Hash
           $notas = @(
@@ -57,9 +103,9 @@ jobs:
             '| Arquivo | Para quem |',
             '|---------|-----------|',
             '| **Otimizador.exe** | Mais fácil: dois cliques e pronto. |',
-            ('| **{0}** | Código aberto, sem executável: Otimizador.cmd + .ps1, SilenciarDefender e LimparIA. |' -f $zip),
+            ('| **{0}** | Código aberto, sem executável: Otimizador.cmd + .ps1. |' -f $zip),
             '',
-            '> O executável não tem assinatura digital, então o Windows pode mostrar "O Windows protegeu o computador" (clique em **Mais informações → Executar assim mesmo**) e alguns antivírus podem desconfiar dele. Se preferir, use o zip: é o mesmo programa, em texto que dá para ler.',
+            $aviso,
             '',
             'Instruções completas no [README](https://github.com/${{ github.repository }}#readme).',
             '',
