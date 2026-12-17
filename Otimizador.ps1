@@ -2245,6 +2245,31 @@ function Copiar-Relatorio {
     Msg 'Relatório copiado. Cole (Ctrl+V) onde quiser, por exemplo numa mensagem.' | Out-Null
 }
 
+# O que já foi feito neste PC, na forma de "otimizar" (para outros PCs ficarem iguais)
+function Get-ItensModelo {
+    $itens = @()
+    $instalados = @{}
+    foreach ($k in @($script:Grades.Keys)) {
+        if (@('Arquivos', 'Programas') -contains $k) { continue }
+        foreach ($r in $script:Grades[$k].Rows) {
+            $it = $r.Tag
+            if ($k -eq 'Apps') { $instalados[[string]$it.Id] = $true }
+            if ($r.Cells['Sel'].Value -eq $true) { continue }     # já entra como marcado
+            $acao = $null
+            if ($it.Acao -eq 'Reativar') { $acao = 'Desativar' }
+            elseif ($it.Acao -eq 'Reverter') { $acao = 'Aplicar' }
+            elseif ($it.Estado -eq 'Já limpo' -and $it.Nivel -eq 'Recomendado') { $acao = $it.Acao }
+            if ($acao) { $itens += [pscustomobject]@{ Aba = $k; Tipo = $it.Tipo; Id = [string]$it.Id; Acao = $acao; Nome = $it.Nome } }
+        }
+    }
+    # Apps removidos não aparecem mais na lista: entram os recomendados do catálogo que não estão aqui
+    foreach ($c in $CatalogoApps) {
+        if ($c[3] -ne 'Recomendado' -or $c[0] -match '[\*\?]' -or $instalados.ContainsKey($c[0])) { continue }
+        $itens += [pscustomobject]@{ Aba = 'Apps'; Tipo = 'App'; Id = $c[0]; Acao = 'Remover'; Nome = $c[1] }
+    }
+    return $itens
+}
+
 function Salvar-Selecao {
     $dlg = New-Object System.Windows.Forms.SaveFileDialog
     $dlg.Filter = 'Seleção do Otimizador (*.json)|*.json'
@@ -2260,9 +2285,39 @@ function Salvar-Selecao {
             }
         }
     }
+    $marcados = $lista.Count
+
+    # Este PC como modelo: o que já foi feito aqui também vai para o arquivo
+    $modelo = @(Get-ItensModelo)
+    $usouModelo = $false
+    if ($modelo.Count -gt 0) {
+        $apps = @($modelo | Where-Object { $_.Aba -eq 'Apps' })
+        $outros = $modelo.Count - $apps.Count
+        $exemplos = @($apps | Select-Object -First 6 | ForEach-Object { $_.Nome }) -join ', '
+        if ($apps.Count -gt 6) { $exemplos += (' e mais {0}' -f ($apps.Count - 6)) }
+        $pergunta = @(
+            'Usar este PC como MODELO para os outros?',
+            '',
+            ('- {0} item(ns) já otimizado(s) aqui (ajustes, serviços, tarefas, inicialização e limpezas)' -f $outros),
+            ('- {0} app(s) recomendado(s) que não estão instalados aqui (provavelmente já removidos){1}' -f $apps.Count, $(if ($exemplos) { ': ' + $exemplos } else { '' })),
+            '',
+            'Sim = incluir tudo isso: os outros PCs ficam iguais a este (o que não existir neles é pulado)',
+            ('Não = salvar só os {0} item(ns) marcados agora' -f $marcados)
+        ) -join "`r`n"
+        if ((Msg $pergunta 'YesNo' 'Question') -eq [System.Windows.Forms.DialogResult]::Yes) {
+            foreach ($m in $modelo) { [void]$lista.Add($m) }
+            $usouModelo = $true
+        }
+    }
+    if ($lista.Count -eq 0) {
+        Msg 'Nada para salvar: nenhum item marcado. Marque os itens (ou escolha um perfil) e tente de novo.' 'OK' 'Warning' | Out-Null
+        return
+    }
+
     $json = ConvertTo-Json -InputObject @($lista.ToArray()) -Depth 3
     Set-Content -LiteralPath $dlg.FileName -Value $json -Encoding UTF8
     $texto = "{0} item(ns) salvos em:`r`n{1}`r`n`r`nEm outro computador: use ""Carregar seleção"", o atalho de dois cliques ou o botão ""Seguir pela rede""." -f $lista.Count, $dlg.FileName
+    if ($usouModelo) { $texto = $texto.Replace(' item(ns) salvos', (' item(ns) salvos ({0} marcados + {1} do modelo)' -f $marcados, ($lista.Count - $marcados))) }
     if (-not $ModoExe) { Msg $texto | Out-Null; return }
 
     # Atalho "Aplicar <nome>.cmd" + cópia do Otimizador.exe na mesma pasta (pendrive ou pasta da rede)
