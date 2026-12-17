@@ -33,11 +33,20 @@ Programa com janela para **Windows 10/11**. Ele faz um diagnóstico completo do 
 
 1. Use o **`Otimizador.exe`** ou, na versão em script, deixe **`Otimizador.cmd`** e **`Otimizador.ps1`** na **mesma pasta**.
 2. Dê **dois cliques** em **`Otimizador.exe`** (ou **`Otimizador.cmd`**) e clique em **Sim** no UAC.
-3. Espere a análise terminar (de 30 segundos a alguns minutos). O progresso aparece na barra de baixo.
+3. Espere a análise terminar (de 30 segundos a alguns minutos). Uma barra de progresso mostra a etapa atual.
 4. Leia a **Visão geral**: o resumo no topo mostra o que é urgente.
 5. Escolha um **perfil** no rodapé ou marque os itens à mão em cada aba. Clicar em qualquer parte da linha (ou apertar **Espaço**) marca ou desmarca.
 6. Clique em **Aplicar selecionados**, confira o resumo e confirme.
-7. Acompanhe na aba **Registro**. No final, o programa oferece reiniciar o computador.
+7. Acompanhe o progresso (veja abaixo) e a aba **Registro**, que mostra cada passo. No final, o programa oferece reiniciar o computador.
+
+## Progresso e cancelamento
+
+Enquanto os itens são aplicados, a janela continua respondendo e mostra:
+
+- **Progresso geral:** "Aplicando 57 de 96: Xbox", com barra e tempo total decorrido.
+- **Item atual:** tempo decorrido e, quando o Windows informa a porcentagem (**DISM** e **otimização do disco**), a porcentagem e uma **estimativa do tempo restante**.
+- **Compactar o Windows** e a remoção de apps não informam porcentagem: a barra fica animada e o cronômetro corre, com o tempo típico ao lado (ex.: "normalmente de 10 a 30 minutos").
+- **Cancelar:** o item atual termina (não dá para interromper o Windows no meio de uma compactação, por exemplo) e os itens seguintes são pulados. Eles continuam marcados para uma próxima vez.
 
 ## Abas
 
@@ -51,7 +60,7 @@ Programa com janela para **Windows 10/11**. Ele faz um diagnóstico completo do 
 | **Tarefas agendadas** | Tarefas de telemetria e atualizadores de outros programas | Desativa ou reativa |
 | **Privacidade e ajustes** | Telemetria, ID de anúncio, propagandas, apps instalados sozinhos, Widgets, Bing no Iniciar, Game DVR, IA, **plano de energia Alto desempenho**, **efeitos visuais leves**, transparência, **limpeza automática mensal** | Aplica ou reverte cada ajuste |
 | **Limpeza de disco** | Temporários, Windows Update, relatórios de erro, **cache dos navegadores**, lixeira, Windows.old, hibernação, Recall, **compactar o Windows**, **desfragmentar/TRIM** | Apaga ou otimiza e mostra quanto espaço foi liberado |
-| **Arquivos grandes** | Os 50 maiores arquivos (acima de 100 MB) nas pastas dos usuários | Move para a Lixeira. Dois cliques na linha abrem a pasta do arquivo |
+| **Arquivos grandes** | Os 50 maiores arquivos (acima de 100 MB) nas pastas dos usuários | Move para a Lixeira ou, com a opção **Excluir definitivamente** marcada, apaga de vez. Dois cliques na linha abrem a pasta do arquivo |
 | **Registro** | Tudo o que foi feito, item por item | Também é salvo em `otimizador-AAAAMMDD-HHMMSS.log` na pasta do programa |
 
 ### Botões da Visão geral
@@ -103,7 +112,7 @@ Apps essenciais, como Microsoft Store, Segurança do Windows, codecs de vídeo e
 - **Ponto de restauração:** a opção "Criar ponto de restauração antes" vem marcada. Se os serviços necessários estiverem desativados ou a Proteção do Sistema estiver desligada, o programa pergunta se pode religá-los (limitando a 5% do disco).
 - **Backup do registro:** antes de aplicar, as chaves que serão alteradas (ajustes, serviços e inicialização) são exportadas para uma pasta `backup-registro-AAAAMMDD-HHMMSS`. Para voltar, dê dois cliques no `.reg`.
 - **Reversível pelo próprio programa:** Inicialização, Serviços, Tarefas e Ajustes. Clique em **Analisar novamente**: os itens já otimizados aparecem como **Já otimizado**, com a ação **Desfazer (reativar)** ou **Desfazer (reverter)**.
-- **Arquivos grandes:** vão para a Lixeira e podem ser recuperados até ela ser esvaziada.
+- **Arquivos grandes:** por padrão vão para a Lixeira e podem ser recuperados até ela ser esvaziada. Com **Excluir definitivamente** marcado (pede confirmação), são apagados de vez e **não** podem ser recuperados.
 - **Não reversível:** apps removidos (reinstale pela Microsoft Store), programas desinstalados (reinstale pelo instalador) e a limpeza de disco.
 
 ## Limpeza automática mensal
