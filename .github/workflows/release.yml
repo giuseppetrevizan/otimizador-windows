@@ -1,0 +1,83 @@
+name: Release
+
+# Ao enviar uma tag (ex.: git tag v0.1.0-beta && git push origin v0.1.0-beta),
+# gera o Otimizador.exe e o zip e publica na página de Releases.
+# Tags com hífen (v0.1.0-beta, v1.0.0-rc1) viram "pré-lançamento".
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Gerar executável e publicar
+    runs-on: windows-latest
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Instalar PS2EXE
+        shell: powershell
+        run: |
+          Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Scope CurrentUser -Force | Out-Null
+          Set-PSRepository PSGallery -InstallationPolicy Trusted
+          Install-Module ps2exe -Scope CurrentUser -Force
+
+      - name: Gerar Otimizador.exe
+        shell: powershell
+        run: |
+          # "v0.1.0-beta" -> "0.1.0.0" (formato de versão do Windows)
+          $partes = @((($env:TAG.TrimStart('v')) -split '-')[0] -split '\.')
+          while ($partes.Count -lt 4) { $partes += '0' }
+          $versao = ($partes[0..3]) -join '.'
+          Invoke-ps2exe -inputFile 'Otimizador.ps1' -outputFile 'Otimizador.exe' `
+            -x64 -STA -requireAdmin `
+            -title 'Otimizador do Windows' `
+            -description 'Otimizador do Windows' `
+            -product 'otimizador-windows' `
+            -copyright 'Giuseppe Trevizan - GPL-3.0' `
+            -version $versao
+          if (-not (Test-Path 'Otimizador.exe')) { throw 'Otimizador.exe não foi gerado' }
+
+      - name: Montar zip e notas da versão
+        shell: powershell
+        run: |
+          $zip = "otimizador-windows-$env:TAG.zip"
+          Compress-Archive -Path Otimizador.cmd, Otimizador.ps1, SilenciarDefender.cmd, LimparIA.cmd, LimparIA.ps1, README.md, LICENSE -DestinationPath $zip
+          $hashExe = (Get-FileHash 'Otimizador.exe' -Algorithm SHA256).Hash
+          $hashZip = (Get-FileHash $zip -Algorithm SHA256).Hash
+          $notas = @(
+            '## Download',
+            '',
+            '| Arquivo | Para quem |',
+            '|---------|-----------|',
+            '| **Otimizador.exe** | Mais fácil: dois cliques e pronto. |',
+            ('| **{0}** | Código aberto, sem executável: Otimizador.cmd + .ps1, SilenciarDefender e LimparIA. |' -f $zip),
+            '',
+            '> O executável não tem assinatura digital, então o Windows pode mostrar "O Windows protegeu o computador" (clique em **Mais informações → Executar assim mesmo**) e alguns antivírus podem desconfiar dele. Se preferir, use o zip: é o mesmo programa, em texto que dá para ler.',
+            '',
+            'Instruções completas no [README](https://github.com/${{ github.repository }}#readme).',
+            '',
+            '### Verificação (SHA-256)',
+            '',
+            '```',
+            ('{0}  Otimizador.exe' -f $hashExe),
+            ('{0}  {1}' -f $hashZip, $zip),
+            '```'
+          )
+          Set-Content -Path 'NOTAS.md' -Value $notas -Encoding UTF8
+
+      - name: Publicar Release
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $argsGh = @('release', 'create', $env:TAG, 'Otimizador.exe', "otimizador-windows-$env:TAG.zip",
+                    '--title', "Otimizador do Windows $env:TAG", '--notes-file', 'NOTAS.md', '--generate-notes')
+          if ($env:TAG -match '-') { $argsGh += '--prerelease' }
+          & gh @argsGh
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
