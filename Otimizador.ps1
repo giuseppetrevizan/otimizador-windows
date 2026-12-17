@@ -89,6 +89,8 @@ $TitulosPadrao = @{
 }
 $AcaoLixeira = 'Mover p/ Lixeira'
 $AcaoExcluir = 'Excluir definitivamente'
+$AcaoRemoverEntrada = 'Remover entrada'
+$AcaoRemoverLista = 'Remover da lista'
 $script:LogArq = $null
 $script:Diag = @{ TipoDiscoSistema = '?'; Notebook = $false; PathFaltando = @() }
 
@@ -548,7 +550,7 @@ function Executar-Externo([string]$exe, [string]$argumentos, [bool]$progresso = 
 function Dica-Item($it) {
     switch ($it.Tipo) {
         'App'      { return 'normalmente menos de 1 minuto' }
-        'Programa' { return 'siga as telas do desinstalador' }
+        'Programa' { if ($it.Acao -eq $AcaoRemoverLista) { return '' } else { return 'siga as telas do desinstalador' } }
         'Limpeza'  {
             switch ($it.Id) {
                 'DISM'      { return 'normalmente de 5 a 30 minutos' }
@@ -560,6 +562,55 @@ function Dica-Item($it) {
         }
     }
     return ''
+}
+
+# Caminhos locais (C:\...) que um comando pode estar chamando. Sem aspas, um caminho com
+# espaços é ambíguo ("C:\Program Files\App\app.exe -min"): testa cada final ".exe" possível.
+function Get-CandidatosComando([string]$comando) {
+    $t = [Environment]::ExpandEnvironmentVariables([string]$comando).Trim()
+    if (-not $t) { return @() }
+    if ($t.StartsWith('"')) {
+        $fim = $t.IndexOf('"', 1)
+        if ($fim -gt 1) { return @($t.Substring(1, $fim - 1)) }
+        return @()
+    }
+    $cands = @()
+    foreach ($m in [regex]::Matches($t, '\.(exe|com|bat|cmd|vbs|js|ps1|msi)(?=[\s,]|$)', 'IgnoreCase')) {
+        $cands += $t.Substring(0, $m.Index + $m.Length)
+    }
+    if ($cands.Count -eq 0 -and $t -notmatch '\s') { $cands = @($t) }
+    return $cands
+}
+
+# $true só quando há certeza: o comando aponta para um arquivo local (C:\...) que não existe.
+# Comandos sem caminho (rundll32, ctfmon), na rede (\\servidor) ou ambíguos nunca são "quebrados".
+function Test-ComandoQuebrado([string]$comando) {
+    $locais = @(Get-CandidatosComando $comando | Where-Object { $_ -match '^[A-Za-z]:\\' })
+    if ($locais.Count -eq 0) { return $false }
+    foreach ($c in $locais) {
+        if (Test-Path -LiteralPath $c) { return $false }
+        # Programa 32 bits: System32 pode ser SysWOW64, e %ProgramFiles% pode ser "Program Files (x86)"
+        $alts = @($c -replace '(?i)\\System32\\', '\SysWOW64\')
+        $x86 = ${env:ProgramFiles(x86)}
+        if ($x86 -and $c.StartsWith($env:ProgramFiles + '\', [StringComparison]::OrdinalIgnoreCase)) { $alts += $x86 + $c.Substring($env:ProgramFiles.Length) }
+        foreach ($alt in $alts) { if ($alt -ne $c -and (Test-Path -LiteralPath $alt)) { return $false } }
+    }
+    return $true
+}
+
+# Destino de um atalho .lnk da pasta Inicializar ('' quando não dá para saber)
+function Get-DestinoAtalho([string]$arquivo) {
+    if ($arquivo -notmatch '(?i)\.lnk$') { return '' }
+    try {
+        $sh = New-Object -ComObject WScript.Shell
+        return [string]$sh.CreateShortcut($arquivo).TargetPath
+    } catch { return '' }
+}
+
+function Remover-EntradaInicio($d) {
+    if ($d.Tipo -eq 'Reg') { Remove-ItemProperty -LiteralPath $d.Local -Name $d.Valor -ErrorAction Stop }
+    else { Remove-Item -LiteralPath $d.Arquivo -Force -ErrorAction Stop }
+    Remove-ItemProperty -LiteralPath $d.Aprov -Name $d.Valor -ErrorAction SilentlyContinue
 }
 
 function Split-Comando([string]$texto) {
@@ -1372,7 +1423,20 @@ function Get-ItensProgramas {
             if ($desc) { $partes += $desc }
             $tam = ''
             if ($p.EstimatedSize) { $tam = Format-Tam ([double]$p.EstimatedSize * 1KB) }
-            $itens += Novo-Item 'Programa' $nome $nome ($partes -join '  -  ') $tam 'Desinstalar' $nivel ($nivel -eq 'Recomendado') ([string]$p.UninstallString)
+            # Programa "fantasma": continua na lista, mas o desinstalador não existe mais.
+            # Programas MSI (msiexec) ficam de fora: o Windows Installer cuida deles.
+            $desinst = [string]$p.UninstallString
+            $aindaInstalado = $false
+            foreach ($pista in @([string]$p.InstallLocation, ([string]$p.DisplayIcon -replace ',\s*-?\d+$', '').Trim('"'))) {
+                if ($pista -and $pista -match '^[A-Za-z]:\\' -and (Test-Path -LiteralPath $pista)) { $aindaInstalado = $true }
+            }
+            if (-not $aindaInstalado -and $desinst -notmatch '(?i)msiexec' -and (Test-ComandoQuebrado $desinst)) {
+                $chave = [string]$p.PSPath -replace '^Microsoft\.PowerShell\.Core\\Registry::HKEY_LOCAL_MACHINE', 'HKLM:' -replace '^Microsoft\.PowerShell\.Core\\Registry::HKEY_CURRENT_USER', 'HKCU:'
+                $textoDesc = 'O desinstalador não existe mais: o programa já foi apagado, mas continua na lista de programas instalados.  ({0})' -f (@(Get-CandidatosComando $desinst)[0])
+                $itens += Novo-Item 'Programa' $nome $nome $textoDesc 'Desinstalador não encontrado' $AcaoRemoverLista 'Recomendado' $true $chave
+                continue
+            }
+            $itens += Novo-Item 'Programa' $nome $nome ($partes -join '  -  ') $tam 'Desinstalar' $nivel ($nivel -eq 'Recomendado') $desinst
         }
     }
     return $itens | Sort-Object -Property @{ Expression = { Ordem-Nivel $_.Nivel } }, Nome
@@ -1426,10 +1490,18 @@ function Get-ItensInicio {
                 if ($nome -like $c[0] -or $cmd -like $c[0]) { $desc = $c[1]; $nivel = $c[2]; break }
             }
             $ativo = Get-StartupAtivo $f.Aprov $nome
+            $dados = @{ Aprov = $f.Aprov; Valor = $nome; Tipo = $f.Tipo; Local = $f.Local; Arquivo = $cmd }
+            # Entrada quebrada: aponta para um programa que não existe mais
+            $alvo = $cmd
+            if ($f.Tipo -eq 'Pasta') { $alvo = Get-DestinoAtalho $cmd }
+            if ($alvo -and (Test-ComandoQuebrado $alvo)) {
+                $textoDesc = 'O programa não existe mais: a entrada só gera erro ou atraso ao ligar o PC.  {0}  -  {1}' -f $f.Onde, $alvo
+                $itens += Novo-Item 'Inicio' $nome $nome $textoDesc 'Programa não encontrado' $AcaoRemoverEntrada 'Recomendado' $true $dados
+                continue
+            }
             if ($ativo) { $info = 'Ativado'; $acao = 'Desativar' } else { $info = 'Desativado'; $acao = 'Reativar' }
             $textoDesc = '{0}  -  {1}' -f $f.Onde, $cmd
             if ($desc) { $textoDesc = '{0}  -  {1}' -f $desc, $textoDesc }
-            $dados = @{ Aprov = $f.Aprov; Valor = $nome }
             $itens += Novo-Item 'Inicio' $nome $nome $textoDesc $info $acao $nivel ($ativo -and $nivel -eq 'Recomendado') $dados
         }
     }
@@ -1754,9 +1826,15 @@ function Executar-Item($it) {
             if ($it.Acao -eq 'Desativar') { Disable-ScheduledTask -TaskPath $it.Dados -TaskName $it.Id -ErrorAction Stop | Out-Null }
             else                          { Enable-ScheduledTask  -TaskPath $it.Dados -TaskName $it.Id -ErrorAction Stop | Out-Null }
         }
-        'Inicio'   { Set-StartupAtivo $it.Dados.Aprov $it.Dados.Valor ($it.Acao -eq 'Reativar') }
+        'Inicio'   {
+            if ($it.Acao -eq $AcaoRemoverEntrada) { Remover-EntradaInicio $it.Dados }
+            else { Set-StartupAtivo $it.Dados.Aprov $it.Dados.Valor ($it.Acao -eq 'Reativar') }
+        }
         'App'      { Remover-App $it.Id }
-        'Programa' { Desinstalar-Programa $it.Dados }
+        'Programa' {
+            if ($it.Acao -eq $AcaoRemoverLista) { Remove-Item -LiteralPath $it.Dados -Recurse -Force -ErrorAction Stop }
+            else { Desinstalar-Programa $it.Dados }
+        }
         'Limpeza'  { Executar-Limpeza $it.Id }
         'Arquivo'  {
             if (-not (Test-Path -LiteralPath $it.Id)) { throw 'o arquivo não existe mais' }
@@ -1858,7 +1936,15 @@ function Backup-Registro($sel) {
         }
     }
     if ($sel.Contains('Inicializacao')) {
-        foreach ($it in $sel['Inicializacao']) { if (-not $chaves.Contains($it.Dados.Aprov)) { [void]$chaves.Add($it.Dados.Aprov) } }
+        foreach ($it in $sel['Inicializacao']) {
+            if (-not $chaves.Contains($it.Dados.Aprov)) { [void]$chaves.Add($it.Dados.Aprov) }
+            if ($it.Dados.Tipo -eq 'Reg' -and -not $chaves.Contains($it.Dados.Local)) { [void]$chaves.Add($it.Dados.Local) }
+        }
+    }
+    if ($sel.Contains('Programas')) {
+        foreach ($it in $sel['Programas']) {
+            if ($it.Acao -eq $AcaoRemoverLista -and -not $chaves.Contains($it.Dados)) { [void]$chaves.Add($it.Dados) }
+        }
     }
     if ($chaves.Count -eq 0) { return }
 
@@ -2593,7 +2679,8 @@ function Aplicar-Selecionados {
     }
     $linhas += ''
     if ($sel.Contains('Apps'))      { $linhas += 'Apps removidos só voltam se forem instalados de novo pela Microsoft Store.' }
-    if ($sel.Contains('Programas')) { $linhas += 'Os desinstaladores dos programas abrem um de cada vez: siga as telas de cada um.' }
+    if (@($sel['Programas'] | Where-Object { $_ -and $_.Acao -eq 'Desinstalar' }).Count -gt 0) { $linhas += 'Os desinstaladores dos programas abrem um de cada vez: siga as telas de cada um.' }
+    if (@($sel['Programas'] | Where-Object { $_ -and $_.Acao -eq $AcaoRemoverLista }).Count -gt 0) { $linhas += 'Programas "fantasma" só saem da lista (o programa já não existe). Há backup do registro.' }
     if ($definitivo) {
         $linhas += ('ATENÇÃO: os {0} arquivo(s) grande(s) serão EXCLUÍDOS DEFINITIVAMENTE. Eles NÃO vão para a Lixeira e não podem ser recuperados.' -f $sel['Arquivos'].Count)
     } elseif ($sel.Contains('Arquivos')) {
@@ -2969,8 +3056,8 @@ try {
     $Tabs.TabPages.Add($AbaVisao)
 
     Nova-Aba 'Apps' 'Apps pré-instalados' 'Apps da Microsoft Store que vêm com o Windows ou com o computador. Apps essenciais (Loja, codecs, Segurança do Windows) não aparecem aqui. Um app removido volta se for instalado de novo pela Microsoft Store.'
-    Nova-Aba 'Programas' 'Programas instalados' 'Programas tradicionais. Marcar um item abre o desinstalador dele, onde você confirma. Itens "Cuidado" são drivers e bibliotecas usadas por outros programas.'
-    Nova-Aba 'Inicializacao' 'Inicialização' 'Programas que abrem sozinhos quando o Windows liga. Desativar deixa o computador iniciar mais rápido. O programa continua instalado e pode ser reativado aqui (ou no Gerenciador de Tarefas).'
+    Nova-Aba 'Programas' 'Programas instalados' 'Programas tradicionais. Marcar um item abre o desinstalador dele, onde você confirma. "Remover da lista" aparece para programas já apagados cujo desinstalador não existe mais. Itens "Cuidado" são drivers e bibliotecas.'
+    Nova-Aba 'Inicializacao' 'Inicialização' 'Programas que abrem sozinhos quando o Windows liga. Desativar deixa o computador iniciar mais rápido. O programa continua instalado e pode ser reativado aqui. "Remover entrada" aparece quando o programa não existe mais.'
     Nova-Aba 'Servicos' 'Serviços' 'Serviços do Windows que ficam rodando em segundo plano. Se você usa o recurso descrito, deixe ativado. A ação "Reativar" volta o serviço ao padrão do Windows.'
     Nova-Aba 'Tarefas' 'Tarefas agendadas' 'Tarefas que o Windows e outros programas executam sozinhos (telemetria, atualizadores). Podem ser reativadas aqui mesmo.'
     Nova-Aba 'Ajustes' 'Privacidade e ajustes' 'Privacidade, propagandas, IA, desempenho (plano de energia, efeitos visuais) e limpeza automática. Itens já otimizados mostram a ação "Reverter", que volta ao padrão do Windows.'
