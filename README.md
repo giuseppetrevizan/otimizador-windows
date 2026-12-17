@@ -88,10 +88,46 @@ Em **nenhum** perfil são marcados: itens "Cuidado" (impressora, Bluetooth, driv
 
 ## Vários computadores
 
-1. No primeiro PC, deixe marcado exatamente o que quer e clique em **Salvar seleção** (gera um `.json`).
-2. Nos outros PCs, abra o Otimizador, clique em **Carregar seleção**, escolha o arquivo e depois **Aplicar selecionados**.
+Monte a seleção uma vez, no primeiro PC: deixe marcado exatamente o que quer e clique em **Salvar seleção** (gera um `.json`, por exemplo `loja.json`). Depois escolha um dos três jeitos abaixo. Em todos, itens que não existem no outro PC ou que já estão otimizados são ignorados.
 
-Itens que não existem no outro PC ou que já estão otimizados são ignorados.
+| Jeito | Como funciona | Bom para |
+|-------|---------------|----------|
+| **Carregar seleção** | No outro PC, abra o Otimizador, clique em **Carregar seleção** e depois em **Aplicar** | Conferir tudo na tela antes |
+| **Atalho de dois cliques** | Ao salvar a seleção, aceite criar o atalho: a pasta ganha o `Otimizador.exe` e o `Aplicar loja.cmd`. Leve a pasta num pendrive ou deixe numa pasta compartilhada e dê dois cliques no `.cmd` em cada PC | Poucos PCs, sem configurar nada |
+| **Seguir pela rede** (recomendado para lojas) | Cada PC passa a aplicar sozinho o `loja.json` de uma pasta compartilhada. Para mudar todos os PCs, basta trocar o arquivo | Vários caixas na mesma rede |
+
+O atalho e o "Seguir pela rede" aplicam sem janela: **Programas** (os desinstaladores pedem cliques) e **Arquivos grandes** ficam de fora, e o computador **nunca é reiniciado** sozinho.
+
+### Seguir pela rede, passo a passo (funciona no Windows 10/11 Home)
+
+**1. Crie a pasta compartilhada** num PC que fique ligado quando os caixas forem ligados (escritório ou um dos caixas):
+
+1. Crie a pasta, por exemplo `C:\Otimizador`, e salve nela o `loja.json` (botão **Salvar seleção**).
+2. Clique com o botão direito na pasta → **Propriedades** → **Compartilhamento** → **Compartilhar...**
+3. Adicione o usuário dos caixas com permissão de **Leitura** e clique em **Compartilhar**. Anote o caminho mostrado, por exemplo `\\ESCRITORIO\Otimizador`.
+
+> **Segurança:** quem puder **alterar** o `loja.json` decide o que todos os caixas aplicam. Deixe os caixas só com **Leitura** e não use "Todos" com permissão de alteração. O programa em si nunca roda da rede: cada caixa usa a própria cópia em `C:\ProgramData\Otimizador`.
+
+**2. Garanta que o caixa consegue abrir a pasta:** no caixa, abra o Explorador de Arquivos e digite `\\ESCRITORIO\Otimizador` na barra de endereço. Se pedir usuário e senha, digite os de uma conta do PC da pasta e marque **Lembrar minhas credenciais**. Se o caixa tiver uma conta com o **mesmo nome e a mesma senha** no PC da pasta, nem pede.
+
+**3. Em cada caixa**, abra o Otimizador **com a conta do caixa** (ex.: CAIXA), clique em **Seguir pela rede...** e escolha o `loja.json` pelo caminho de rede (`\\ESCRITORIO\Otimizador\loja.json`). Pronto.
+
+A partir daí, o caixa:
+
+- aplica a seleção **5 minutos depois de entrar no Windows** e **todo dia às 6h** (ou assim que ligar, se estava desligado);
+- pula o que já está otimizado, então as próximas execuções levam segundos;
+- faz as limpezas no máximo a cada **7 dias** (DISM, compactação e otimização do disco a cada **30 dias**);
+- grava o resultado em `C:\ProgramData\Otimizador\selecao-rede.log` e, se a pasta permitir gravação, em `logs\NOME-DO-PC.log` na pasta da rede: dá para conferir todos os caixas num lugar só.
+
+Para ver o estado, aplicar na hora ou parar de seguir, clique de novo em **Seguir pela rede...** no caixa.
+
+### Linha de comando
+
+| Comando | O que faz |
+|---------|-----------|
+| `Otimizador.exe -Selecao loja.json` | Abre a janela já com os itens do arquivo marcados |
+| `Otimizador.exe -Selecao loja.json -Silencioso` | Aplica sem janela (código de saída 0 = ok, 1 = arquivo inacessível, 2 = algum item falhou) |
+| `Otimizador.exe -Selecao loja.json -Silencioso -Resumo` | Igual, mas mostra o resultado no final (é o que o atalho `.cmd` usa) |
 
 ## Cores e níveis
 
