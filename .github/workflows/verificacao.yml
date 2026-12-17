@@ -13,7 +13,7 @@ jobs:
     name: Sintaxe e codificação dos scripts
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Sintaxe dos scripts PowerShell (Windows PowerShell 5.1)
         shell: powershell
@@ -42,7 +42,7 @@ jobs:
             if ($arq.Extension -eq '.cmd' -and $naoAscii) {
               $falhou = $true; Write-Host ("::error file={0}::arquivos .cmd devem ser ASCII puro (sem acentos)" -f $arq.Name)
             } elseif ($arq.Extension -eq '.ps1' -and $naoAscii -and -not $temBom) {
-              $falhou = $true; Write-Host ("::error file={0}::tem acentos mas não está em UTF-8 com BOM" -f $arq.Name)
+              $falhou = $true; Write-Host ("::error file={0}::tem acentos mas nao esta em UTF-8 com BOM" -f $arq.Name)
             } else {
               Write-Host ("OK  {0}" -f $arq.Name)
             }

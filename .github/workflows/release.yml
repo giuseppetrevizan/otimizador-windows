@@ -18,7 +18,7 @@ jobs:
     env:
       TAG: ${{ github.ref_name }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Instalar PS2EXE
         shell: powershell
@@ -30,7 +30,7 @@ jobs:
       - name: Gerar Otimizador.exe
         shell: powershell
         run: |
-          # "v0.1.0-beta" -> "0.1.0.0" (formato de versão do Windows)
+          # "v0.1.0-beta" -> "0.1.0.0" (formato de versao do Windows)
           $partes = @((($env:TAG.TrimStart('v')) -split '-')[0] -split '\.')
           while ($partes.Count -lt 4) { $partes += '0' }
           $versao = ($partes[0..3]) -join '.'
@@ -41,10 +41,11 @@ jobs:
             -product 'otimizador-windows' `
             -copyright 'Giuseppe Trevizan - GPL-3.0' `
             -version $versao
-          if (-not (Test-Path 'Otimizador.exe')) { throw 'Otimizador.exe não foi gerado' }
+          if (-not (Test-Path 'Otimizador.exe')) { throw 'Otimizador.exe nao foi gerado' }
 
       - name: Montar zip e notas da versão
-        shell: powershell
+        # pwsh 7: le o script temporario como UTF-8 (o PS 5.1 corromperia os acentos)
+        shell: pwsh
         run: |
           $zip = "otimizador-windows-$env:TAG.zip"
           Compress-Archive -Path Otimizador.cmd, Otimizador.ps1, SilenciarDefender.cmd, LimparIA.cmd, LimparIA.ps1, README.md, LICENSE -DestinationPath $zip
@@ -72,7 +73,7 @@ jobs:
           Set-Content -Path 'NOTAS.md' -Value $notas -Encoding UTF8
 
       - name: Publicar Release
-        shell: powershell
+        shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
