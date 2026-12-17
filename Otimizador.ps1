@@ -20,9 +20,16 @@
 # ============================================================
 param([switch]$LimpezaAutomatica)
 
+# Nomes que já existem antes do Otimizador definir os seus: o trabalhador em
+# segundo plano recebe só as funções e variáveis criadas por este script.
+$script:FuncsIniciais = @(Get-ChildItem -Path function: | ForEach-Object { $_.Name })
+$script:VarsIniciais = @(Get-Variable -Scope Script | ForEach-Object { $_.Name })
+
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 Add-Type -AssemblyName Microsoft.VisualBasic
+# Estilo visual moderno: também necessário para a barra de progresso animada
+[System.Windows.Forms.Application]::EnableVisualStyles()
 Add-Type -Name Janela -Namespace Otimizador -MemberDefinition @'
 [DllImport("kernel32.dll")] public static extern IntPtr GetConsoleWindow();
 [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
@@ -45,6 +52,8 @@ $GuidAltoDesempenho = '8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c'
 $GuidEquilibrado = '381b4222-f694-41f0-9685-ff5bb260df2e'
 $TarefaPasta = '\Otimizador\'
 $TarefaNome = 'Limpeza mensal'
+$AcaoLixeira = 'Mover p/ Lixeira'
+$AcaoExcluir = 'Excluir definitivamente'
 $script:LogArq = $null
 $script:Diag = @{ TipoDiscoSistema = '?'; Notebook = $false; PathFaltando = @() }
 
@@ -366,9 +375,13 @@ function Get-TamArquivo($caminho) {
 }
 
 function Limpar-Conteudo($pasta) {
-    if (Test-Path -LiteralPath $pasta) {
-        Get-ChildItem -LiteralPath $pasta -Force -ErrorAction SilentlyContinue |
-            Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+    if (-not (Test-Path -LiteralPath $pasta)) { return }
+    $itens = @(Get-ChildItem -LiteralPath $pasta -Force -ErrorAction SilentlyContinue)
+    $i = 0
+    foreach ($x in $itens) {
+        $i++
+        Remove-Item -LiteralPath $x.FullName -Recurse -Force -ErrorAction SilentlyContinue
+        if ($itens.Count -ge 20 -and ($i % 10) -eq 0) { Set-Progresso ([int](100 * $i / $itens.Count)) }
     }
 }
 
@@ -404,6 +417,79 @@ function Aguardar-Processo($proc) {
         [System.Windows.Forms.Application]::DoEvents()
         Start-Sleep -Milliseconds 200
     }
+}
+
+# Progresso do item atual (0 a 100). Sem efeito fora da execução em segundo plano.
+function Set-Progresso([int]$pct) {
+    if ($script:Canal) { $script:Canal.Pct = [Math]::Max(0, [Math]::Min(100, $pct)) }
+}
+
+function Format-Duracao([TimeSpan]$t) {
+    if ($t.TotalHours -ge 1) { return '{0}h{1:00}min' -f [int][Math]::Floor($t.TotalHours), $t.Minutes }
+    if ($t.TotalMinutes -ge 1) { return '{0}min{1:00}s' -f [int][Math]::Floor($t.TotalMinutes), $t.Seconds }
+    return '{0}s' -f [int][Math]::Floor($t.TotalSeconds)
+}
+
+# Última porcentagem escrita por um programa de linha de comando (DISM, defrag)
+function Ler-Porcentagem([string]$arquivo) {
+    try {
+        $fs = [System.IO.File]::Open($arquivo, 'Open', 'Read', 'ReadWrite')
+        try {
+            $n = [int][Math]::Min($fs.Length, 4096)
+            if ($n -le 0) { return -1 }
+            [void]$fs.Seek(-$n, 'End')
+            $buf = New-Object byte[] $n
+            [void]$fs.Read($buf, 0, $n)
+        } finally { $fs.Dispose() }
+        $achados = [regex]::Matches([System.Text.Encoding]::ASCII.GetString($buf), '(\d{1,3})(?:[.,]\d+)?\s*%')
+        if ($achados.Count -gt 0) {
+            $v = [int]$achados[$achados.Count - 1].Groups[1].Value
+            if ($v -le 100) { return $v }
+        }
+    } catch { }
+    return -1
+}
+
+# Roda um programa sem janela, guardando a saída num arquivo temporário para ler o progresso
+function Executar-Externo([string]$exe, [string]$argumentos, [bool]$progresso = $false) {
+    $saida = Join-Path ([System.IO.Path]::GetTempPath()) ('otimizador-{0}.txt' -f [guid]::NewGuid().ToString('N'))
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = Join-Path $Sys32 'cmd.exe'
+    $psi.Arguments = '/d /c ""{0}" {1} > "{2}" 2>&1"' -f $exe, $argumentos, $saida
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $proc = [System.Diagnostics.Process]::Start($psi)
+    try {
+        while (-not $proc.WaitForExit(500)) {
+            if ($progresso) {
+                $pct = Ler-Porcentagem $saida
+                if ($pct -ge 0) { Set-Progresso $pct }
+            }
+        }
+        $proc.WaitForExit()
+        return $proc.ExitCode
+    } finally {
+        $proc.Dispose()
+        Remove-Item -LiteralPath $saida -Force -ErrorAction SilentlyContinue
+    }
+}
+
+# Texto de ajuda mostrado enquanto um item sem porcentagem está rodando
+function Dica-Item($it) {
+    switch ($it.Tipo) {
+        'App'      { return 'normalmente menos de 1 minuto' }
+        'Programa' { return 'siga as telas do desinstalador' }
+        'Limpeza'  {
+            switch ($it.Id) {
+                'DISM'      { return 'normalmente de 5 a 30 minutos' }
+                'CompactOS' { return 'normalmente de 10 a 30 minutos (o Windows não informa quanto falta)' }
+                'Otimizar'  { return 'em HD pode levar horas; em SSD é rápido' }
+                'WinOld'    { return 'acompanhe a janela da Limpeza de Disco' }
+                'Recall'    { return 'pode levar alguns minutos' }
+            }
+        }
+    }
+    return ''
 }
 
 function Split-Comando([string]$texto) {
@@ -450,10 +536,20 @@ function Iniciar-Log {
     if (-not $script:LogArq) { $script:LogArq = Join-Path $PastaApp ('otimizador-{0:yyyyMMdd-HHmmss}.log' -f (Get-Date)) }
 }
 
+# A aba Registro é preenchida pela propriedade Text (e não por AppendText,
+# que no WinForms descarta o texto enquanto a aba ainda não foi exibida).
+function Add-LinhasLog([string[]]$linhas) {
+    if (-not $script:TxtLog -or -not $linhas -or $linhas.Count -eq 0) { return }
+    foreach ($l in $linhas) { [void]$script:LinhasLog.Add($l) }
+    $script:TxtLog.Text = [string]::Join([Environment]::NewLine, $script:LinhasLog.ToArray())
+    $script:TxtLog.SelectionStart = $script:TxtLog.TextLength
+    $script:TxtLog.ScrollToCaret()
+}
+
 function Write-Log([string]$msg) {
     $linha = '{0:HH:mm:ss}  {1}' -f (Get-Date), $msg
-    if ($script:TxtLog) { $script:TxtLog.AppendText($linha + [Environment]::NewLine) }
     if ($script:LogArq) { Add-Content -LiteralPath $script:LogArq -Value $linha -Encoding UTF8 -ErrorAction SilentlyContinue }
+    Add-LinhasLog @($linha)
     [System.Windows.Forms.Application]::DoEvents()
 }
 
@@ -1194,7 +1290,7 @@ function Get-ItensArquivos {
         if ($f.DirectoryName -like '*\Downloads*' -and @('.exe', '.msi', '.iso', '.zip', '.rar', '.7z') -contains $f.Extension.ToLower() -and $idade -gt 30) {
             $desc = 'Instalador/arquivo antigo na pasta Downloads.  ' + $desc
         }
-        $itens += Novo-Item 'Arquivo' $f.FullName $f.Name $desc (Format-Tam $f.Length) 'Mover p/ Lixeira' 'Opcional' $false $null
+        $itens += Novo-Item 'Arquivo' $f.FullName $f.Name $desc (Format-Tam $f.Length) $AcaoLixeira 'Opcional' $false $null
     }
     return $itens
 }
@@ -1293,9 +1389,8 @@ function Executar-Limpeza($id) {
         }
         'DISM' {
             Write-Log '   DISM em andamento, pode demorar bastante...'
-            $proc = Start-Process -FilePath (Join-Path $Sys32 'dism.exe') -ArgumentList '/Online /Cleanup-Image /StartComponentCleanup' -WindowStyle Hidden -PassThru
-            Aguardar-Processo $proc
-            if ($null -ne $proc.ExitCode -and @(0, 3010) -notcontains $proc.ExitCode) { throw ('DISM terminou com código {0}' -f $proc.ExitCode) }
+            $codigo = Executar-Externo (Join-Path $Sys32 'dism.exe') '/Online /Cleanup-Image /StartComponentCleanup' $true
+            if (@(0, 3010) -notcontains $codigo) { throw ('DISM terminou com código {0}' -f $codigo) }
         }
         'WinOld' {
             $chave = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches\Previous Installations'
@@ -1310,13 +1405,13 @@ function Executar-Limpeza($id) {
         }
         'CompactOS' {
             Write-Log '   compactando arquivos do Windows, pode levar de 10 a 30 minutos...'
-            $proc = Start-Process -FilePath (Join-Path $Sys32 'compact.exe') -ArgumentList '/compactos:always' -WindowStyle Hidden -PassThru
-            Aguardar-Processo $proc
+            # O compact.exe não informa porcentagem: a tela mostra só o tempo decorrido
+            [void](Executar-Externo (Join-Path $Sys32 'compact.exe') '/compactos:always' $false)
         }
         'Otimizar' {
             Write-Log '   otimizando a unidade, pode demorar...'
-            $proc = Start-Process -FilePath (Join-Path $Sys32 'defrag.exe') -ArgumentList ('{0} /O' -f $env:SystemDrive) -WindowStyle Hidden -PassThru
-            Aguardar-Processo $proc
+            # /U mostra a porcentagem e /V detalha; o progresso vem da saída
+            [void](Executar-Externo (Join-Path $Sys32 'defrag.exe') ('{0} /O /U /V' -f $env:SystemDrive) $true)
         }
     }
 }
@@ -1362,9 +1457,15 @@ function Executar-Item($it) {
         'Limpeza'  { Executar-Limpeza $it.Id }
         'Arquivo'  {
             if (-not (Test-Path -LiteralPath $it.Id)) { throw 'o arquivo não existe mais' }
-            [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($it.Id,
-                [Microsoft.VisualBasic.FileIO.UIOption]::AllDialogs,
-                [Microsoft.VisualBasic.FileIO.RecycleOption]::SendToRecycleBin)
+            if ($it.Acao -eq $AcaoExcluir) {
+                $arq = Get-Item -LiteralPath $it.Id -Force -ErrorAction Stop
+                if ($arq.IsReadOnly) { $arq.IsReadOnly = $false }
+                [System.IO.File]::Delete($it.Id)
+            } else {
+                [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($it.Id,
+                    [Microsoft.VisualBasic.FileIO.UIOption]::AllDialogs,
+                    [Microsoft.VisualBasic.FileIO.RecycleOption]::SendToRecycleBin)
+            }
         }
     }
 }
@@ -1530,6 +1631,10 @@ $script:Preenchendo = $false
 $script:Provisionados = $null
 $script:Perfis = @{}
 $script:Controlaveis = New-Object System.Collections.ArrayList
+$script:Barras = @{}
+$script:LinhasLog = New-Object System.Collections.Generic.List[string]
+$script:Canal = $null       # comunicação com o trabalhador em segundo plano
+$script:Trabalho = $null    # execução em andamento (PowerShell + runspace)
 
 function Escrever-Rt([string]$texto, $cor, [bool]$negrito = $false, [float]$tamanho = 9.5) {
     $rt = $script:RtVisao
@@ -1805,12 +1910,14 @@ function Nova-Aba($chave, $titulo, $dica) {
         $btn.Tag = @{ Grade = $grade; Modo = $b[1] }
         $btn.Add_Click({ Marcar-Grade $this.Tag.Grade $this.Tag.Modo })
         $barra.Controls.Add($btn)
+        [void]$script:Controlaveis.Add($btn)
     }
     $resumo = New-Object System.Windows.Forms.Label
     $resumo.AutoSize = $true
     $resumo.Margin = New-Object System.Windows.Forms.Padding(16, 9, 0, 0)
     $barra.Controls.Add($resumo)
     $script:Resumos[$chave] = $resumo
+    $script:Barras[$chave] = $barra
 
     $aba.Controls.Add($grade)
     $aba.Controls.Add($lbl)
@@ -1831,6 +1938,16 @@ function Set-Botoes([bool]$ativo) {
 
 function Analisar-Tudo {
     Set-Botoes $false
+    $inicio = Get-Date
+    $passos = 9
+    Mostrar-Progresso $true $false
+    $script:BarraGeral.Maximum = $passos
+    $script:BarraGeral.Value = 0
+    $script:BarraItem.Style = 'Marquee'
+    $script:LblProg.Text = 'Analisando o computador (1 de {0}): visão geral...' -f $passos
+    $script:LblTempoItem.Text = 'Nada é alterado durante a análise.'
+    $script:LblTempoGeral.Text = ''
+    [System.Windows.Forms.Application]::DoEvents()
     try {
         try { Mostrar-VisaoGeral (Analisar-VisaoGeral) }
         catch { Write-Log ('Erro na visão geral: {0}' -f $_.Exception.Message) }
@@ -1844,14 +1961,21 @@ function Analisar-Tudo {
             Limpeza       = { Get-ItensLimpeza }
             Arquivos      = { Get-ItensArquivos }
         }
+        $passo = 1
         foreach ($k in @($etapas.Keys)) {
+            $passo++
+            $script:BarraGeral.Value = [Math]::Min($passos, $passo - 1)
+            $script:LblProg.Text = 'Analisando o computador ({0} de {1}): {2}...' -f $passo, $passos, $script:TitulosAbas[$k]
+            $script:LblTempoGeral.Text = 'Total: {0}' -f (Format-Duracao ((Get-Date) - $inicio))
             Set-Status ('Analisando: {0}...' -f $script:TitulosAbas[$k])
             $itens = @()
             try { $itens = & $etapas[$k] }
             catch { Write-Log ('Erro ao analisar {0}: {1}' -f $script:TitulosAbas[$k], $_.Exception.Message) }
             Preencher-Grade $script:Grades[$k] $itens
         }
+        Atualizar-AcaoArquivos
     } finally {
+        Mostrar-Progresso $false
         Set-Botoes $true
     }
     if ($script:CmbPerfil.SelectedIndex -gt 0) { Aplicar-Perfil } else { Atualizar-Contagem }
@@ -1980,6 +2104,7 @@ function Aplicar-Selecionados {
     }
     if ($total -eq 0) { Msg 'Nenhum item marcado.' | Out-Null; return }
 
+    $definitivo = ($sel.Contains('Arquivos') -and $script:ChkDefinitivo.Checked)
     $linhas = @('Os seguintes itens serão processados:', '')
     foreach ($k in @($sel.Keys)) {
         $nomes = @($sel[$k] | Select-Object -First 6 | ForEach-Object { '{0} ({1})' -f $_.Nome, $_.Acao })
@@ -1991,7 +2116,11 @@ function Aplicar-Selecionados {
     $linhas += ''
     if ($sel.Contains('Apps'))      { $linhas += 'Apps removidos só voltam se forem instalados de novo pela Microsoft Store.' }
     if ($sel.Contains('Programas')) { $linhas += 'Os desinstaladores dos programas abrem um de cada vez: siga as telas de cada um.' }
-    if ($sel.Contains('Arquivos'))  { $linhas += 'Os arquivos vão para a Lixeira (dá para recuperar).' }
+    if ($definitivo) {
+        $linhas += ('ATENÇÃO: os {0} arquivo(s) grande(s) serão EXCLUÍDOS DEFINITIVAMENTE. Eles NÃO vão para a Lixeira e não podem ser recuperados.' -f $sel['Arquivos'].Count)
+    } elseif ($sel.Contains('Arquivos')) {
+        $linhas += 'Os arquivos vão para a Lixeira (dá para recuperar).'
+    }
     $cuidado = @($sel.Values | ForEach-Object { $_ } | Where-Object { $_.Nivel -eq 'Cuidado' }).Count
     if ($cuidado -gt 0) { $linhas += ('ATENÇÃO: {0} item(ns) marcado(s) como "Cuidado".' -f $cuidado) }
     $desfazer = @($sel.Values | ForEach-Object { $_ } | Where-Object { $_.Otimizado })
@@ -1999,65 +2128,268 @@ function Aplicar-Selecionados {
         $linhas += ('ATENÇÃO: {0} item(ns) vão DESFAZER otimizações já feitas: {1}' -f $desfazer.Count, ((@($desfazer | Select-Object -First 5 | ForEach-Object { $_.Nome })) -join ', '))
     }
     $linhas += ''
+    $linhas += 'Você pode acompanhar o progresso e cancelar os itens restantes a qualquer momento.'
+    $linhas += ''
     $linhas += 'Continuar?'
     $icone = 'Question'
-    if ($cuidado -gt 0 -or $desfazer.Count -gt 0) { $icone = 'Warning' }
-    if ((Msg ($linhas -join [Environment]::NewLine) 'YesNo' $icone) -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+    $padrao = 1
+    if ($cuidado -gt 0 -or $desfazer.Count -gt 0 -or $definitivo) { $icone = 'Warning' }
+    if ($definitivo) { $padrao = 2 }
+    if ((Msg ($linhas -join [Environment]::NewLine) 'YesNo' $icone $padrao) -ne [System.Windows.Forms.DialogResult]::Yes) { return }
 
     $script:LogArq = Join-Path $PastaApp ('otimizador-{0:yyyyMMdd-HHmmss}.log' -f (Get-Date))
     $script:Provisionados = $null
     Set-Botoes $false
     $script:Tabs.SelectedTab = $script:AbaLog
     Write-Log '================ INÍCIO ================'
-    $livreAntes = Get-Livre
-
-    if ($script:ChkPonto.Checked) {
-        if (-not (Criar-Ponto)) {
-            $r = Msg ("Não foi possível criar o ponto de restauração.`r`n`r`nContinuar mesmo assim? (O backup do registro continua sendo feito.)") 'YesNo' 'Warning'
-            if ($r -ne [System.Windows.Forms.DialogResult]::Yes) {
-                Write-Log 'Cancelado pelo usuário.'
-                Set-Botoes $true
-                return
-            }
-        }
-    }
-    try { Backup-Registro $sel } catch { Write-Log ('[FALHOU] Backup do registro: {0}' -f (Resumir-Erro $_.Exception.Message)) }
+    Set-Status 'Preparando a execução em segundo plano...'
 
     $ordem = @('Ajustes', 'Servicos', 'Tarefas', 'Inicializacao', 'Apps', 'Programas', 'Limpeza', 'Arquivos')
-    $ok = 0; $falhas = 0; $n = 0
-    foreach ($k in $ordem) {
-        if (-not $sel.Contains($k)) { continue }
-        foreach ($it in $sel[$k]) {
-            $n++
-            Set-Status ('Aplicando {0} de {1}: {2}' -f $n, $total, $it.Nome)
-            $antes = Get-Livre
-            try {
-                Executar-Item $it
-                $ok++
-                $ganho = (Get-Livre) - $antes
-                $extra = ''
-                if ($ganho -gt 1MB) { $extra = ' - {0} liberados' -f (Format-Tam $ganho) }
-                Write-Log ('[OK]     {0} / {1}: {2}{3}' -f $script:TitulosAbas[$k], $it.Acao, $it.Nome, $extra)
-            } catch {
-                $falhas++
-                Write-Log ('[FALHOU] {0} / {1}: {2} - {3}' -f $script:TitulosAbas[$k], $it.Acao, $it.Nome, (Resumir-Erro $_.Exception.Message))
-            }
+    try {
+        $rs = Novo-Trabalhador
+        $ps = [powershell]::Create()
+        $ps.Runspace = $rs
+        [void]$ps.AddScript($RotinaAplicar.ToString())
+        [void]$ps.AddParameter('Sel', $sel).AddParameter('Ordem', $ordem).AddParameter('CriarPonto', [bool]$script:ChkPonto.Checked)
+        [void]$ps.AddParameter('Titulos', $script:TitulosAbas).AddParameter('Definitivo', $definitivo)
+        $script:Trabalho = @{
+            PS = $ps; RS = $rs; Handle = $ps.BeginInvoke(); Inicio = (Get-Date)
+            Total = $total; Definitivo = $definitivo; TemArquivos = $sel.Contains('Arquivos')
         }
+    } catch {
+        Write-Log ('[FALHOU] Não foi possível iniciar a execução: {0}' -f $_.Exception.Message)
+        $script:Trabalho = $null
+        Set-Botoes $true
+        Msg ('Não foi possível iniciar a execução:{0}{1}' -f [Environment]::NewLine, $_.Exception.Message) 'OK' 'Error' | Out-Null
+        return
     }
 
-    $ganhoTotal = (Get-Livre) - $livreAntes
-    Write-Log ('================ FIM: {0} ok, {1} falha(s), {2} liberados ================' -f $ok, $falhas, (Format-Tam $ganhoTotal))
-    Write-Log ('Registro salvo em: {0}' -f $script:LogArq)
+    $script:BarraGeral.Maximum = $total * 100
+    $script:BarraGeral.Value = 0
+    $script:BtnCancelar.Text = 'Cancelar'
+    $script:BtnCancelar.Enabled = $true
+    Mostrar-Progresso $true $true
+    $script:Relogio.Start()
+}
+
+# ---------- Execução em segundo plano ----------
+# A janela continua respondendo (barra de progresso, cronômetro e botão
+# Cancelar) enquanto um runspace separado aplica os itens.
+
+# Versões destas funções para o trabalhador: não mexem na janela direto,
+# mandam tudo pelo $Canal, que a janela lê a cada 400 ms.
+$FuncoesTrabalhador = @'
+function Write-Log([string]$msg) {
+    $linha = '{0:HH:mm:ss}  {1}' -f (Get-Date), $msg
+    if ($LogArq) { Add-Content -LiteralPath $LogArq -Value $linha -Encoding UTF8 -ErrorAction SilentlyContinue }
+    $Canal.Logs.Enqueue($linha)
+}
+function Set-Status([string]$msg) { $Canal.Status = $msg }
+function Aguardar-Processo($proc) {
+    $null = $proc.Handle
+    while (-not $proc.HasExited) { Start-Sleep -Milliseconds 300 }
+}
+function Msg($texto, $botoes = 'OK', $icone = 'Information', [int]$botaoPadrao = 1) {
+    $Canal.Resposta = $null
+    $Canal.Pergunta = @{ Texto = $texto; Botoes = $botoes; Icone = $icone; Padrao = $botaoPadrao }
+    while ($null -eq $Canal.Resposta) { Start-Sleep -Milliseconds 150 }
+    $r = $Canal.Resposta
+    $Canal.Resposta = $null
+    return $r
+}
+'@
+
+function Novo-Trabalhador {
+    $script:Canal = [hashtable]::Synchronized(@{
+        Logs = New-Object 'System.Collections.Concurrent.ConcurrentQueue[string]'
+        Cancelar = $false; N = 0; Item = 'Preparando...'; Dica = ''; Pct = -1; InicioItem = (Get-Date)
+        Status = ''; Pergunta = $null; Resposta = $null; Resultado = $null
+    })
+    $rs = [runspacefactory]::CreateRunspace()
+    $rs.ApartmentState = 'STA'          # caixas de diálogo do Windows (Lixeira) e COM
+    $rs.ThreadOptions = 'ReuseThread'
+    $rs.Open()
+    $pular = @('_', 'PSItem', 'args', 'input', 'this', 'Matches', 'Canal', 'FuncsIniciais', 'VarsIniciais')
+    foreach ($v in @(Get-Variable -Scope Script)) {
+        if ($script:VarsIniciais -contains $v.Name -or $pular -contains $v.Name) { continue }
+        try { $rs.SessionStateProxy.SetVariable($v.Name, $v.Value) } catch { }
+    }
+    $rs.SessionStateProxy.SetVariable('Canal', $script:Canal)
+    $funcs = @(Get-ChildItem -Path function: | Where-Object { $script:FuncsIniciais -notcontains $_.Name })
+    $defs = ($funcs | ForEach-Object { "function {0} {{`n{1}`n}}" -f $_.Name, $_.Definition }) -join "`n"
+    $ps = [powershell]::Create()
+    $ps.Runspace = $rs
+    try {
+        [void]$ps.AddScript($defs + "`n" + $FuncoesTrabalhador).Invoke()
+        if ($ps.Streams.Error.Count -gt 0) { throw $ps.Streams.Error[0].Exception }
+    } finally { $ps.Dispose() }
+    return $rs
+}
+
+# Roda dentro do trabalhador. Resultado vai em $Canal.Resultado.
+$RotinaAplicar = {
+    param($Sel, $Ordem, [bool]$CriarPonto, $Titulos, [bool]$Definitivo)
+    $res = @{ Ok = 0; Falhas = 0; Pulados = 0; Ganho = [int64]0; Interrompido = $false }
+    try {
+        $livreAntes = Get-Livre
+        if ($CriarPonto) {
+            $Canal.Item = 'Criando ponto de restauração'; $Canal.Dica = 'normalmente de 15 segundos a 2 minutos'
+            $Canal.Pct = -1; $Canal.InicioItem = Get-Date
+            if (-not (Criar-Ponto)) {
+                $r = Msg ("Não foi possível criar o ponto de restauração.`r`n`r`nContinuar mesmo assim? (O backup do registro continua sendo feito.)") 'YesNo' 'Warning'
+                if ($r -ne [System.Windows.Forms.DialogResult]::Yes) {
+                    Write-Log 'Cancelado pelo usuário.'
+                    $res.Interrompido = $true
+                    return
+                }
+            }
+        }
+        $Canal.Item = 'Backup do registro'; $Canal.Dica = ''; $Canal.Pct = -1; $Canal.InicioItem = Get-Date
+        try { Backup-Registro $Sel } catch { Write-Log ('[FALHOU] Backup do registro: {0}' -f (Resumir-Erro $_.Exception.Message)) }
+
+        $n = 0
+        foreach ($k in $Ordem) {
+            if (-not $Sel.Contains($k)) { continue }
+            foreach ($it in $Sel[$k]) {
+                if ($Canal.Cancelar) { $res.Pulados++; continue }
+                $n++
+                $Canal.N = $n; $Canal.Item = $it.Nome; $Canal.Dica = (Dica-Item $it)
+                $Canal.Pct = -1; $Canal.InicioItem = Get-Date; $Canal.Status = ''
+                $antes = Get-Livre
+                try {
+                    Executar-Item $it | Out-Null
+                    $res.Ok++
+                    $ganho = (Get-Livre) - $antes
+                    $extra = ''
+                    if ($ganho -gt 1MB) { $extra = ' - {0} liberados' -f (Format-Tam $ganho) }
+                    Write-Log ('[OK]     {0} / {1}: {2}{3}' -f $Titulos[$k], $it.Acao, $it.Nome, $extra)
+                } catch {
+                    $res.Falhas++
+                    Write-Log ('[FALHOU] {0} / {1}: {2} - {3}' -f $Titulos[$k], $it.Acao, $it.Nome, (Resumir-Erro $_.Exception.Message))
+                }
+            }
+        }
+        if ($res.Pulados -gt 0) { Write-Log ('Cancelado pelo usuário: {0} item(ns) não foram aplicados.' -f $res.Pulados) }
+        $res.Ganho = (Get-Livre) - $livreAntes
+        Write-Log ('================ FIM: {0} ok, {1} falha(s), {2} liberados ================' -f $res.Ok, $res.Falhas, (Format-Tam $res.Ganho))
+        Write-Log ('Registro salvo em: {0}' -f $LogArq)
+    } catch {
+        $res.Interrompido = $true
+        Write-Log ('ERRO inesperado na execução: {0}' -f $_.Exception.Message)
+    } finally {
+        $Canal.Resultado = $res
+    }
+}
+
+function Drenar-Log {
+    if (-not $script:Canal) { return }
+    $linhas = New-Object System.Collections.Generic.List[string]
+    $l = $null
+    while ($script:Canal.Logs.TryDequeue([ref]$l)) { $linhas.Add($l) }
+    if ($linhas.Count -gt 0) { Add-LinhasLog $linhas.ToArray() }
+}
+
+function Mostrar-Progresso([bool]$visivel, [bool]$cancelavel = $false) {
+    $script:BtnCancelar.Visible = $cancelavel
+    $script:PainelProg.Visible = $visivel
+}
+
+# Chamado pelo relógio da janela a cada 400 ms enquanto há execução
+function Atualizar-Progresso {
+    $t = $script:Trabalho
+    if (-not $t) { $script:Relogio.Stop(); return }
+    $c = $script:Canal
+    Drenar-Log
+    if ($c.Pergunta) {
+        $q = $c.Pergunta
+        $c.Pergunta = $null
+        $script:Relogio.Stop()
+        try { $c.Resposta = (Msg $q.Texto $q.Botoes $q.Icone $q.Padrao) }
+        catch { $c.Resposta = [System.Windows.Forms.DialogResult]::No }
+        $script:Relogio.Start()
+    }
+    try {
+        $agora = Get-Date
+        $n = [int]$c.N
+        $pct = [int]$c.Pct
+        if ($n -gt 0) { $script:LblProg.Text = 'Aplicando {0} de {1}: {2}' -f $n, $t.Total, $c.Item }
+        else          { $script:LblProg.Text = [string]$c.Item }
+        $parcial = 0
+        if ($pct -ge 0) { $parcial = $pct }
+        $script:BarraGeral.Value = [Math]::Min($script:BarraGeral.Maximum, [Math]::Max(0, $n - 1) * 100 + $parcial)
+        if ($pct -ge 0) {
+            if ($script:BarraItem.Style -ne 'Continuous') { $script:BarraItem.Style = 'Continuous' }
+            $script:BarraItem.Value = [Math]::Min(100, $pct)
+        } elseif ($script:BarraItem.Style -ne 'Marquee') {
+            $script:BarraItem.Style = 'Marquee'
+        }
+        $decorrido = $agora - [datetime]$c.InicioItem
+        $txt = 'Este item: {0}' -f (Format-Duracao $decorrido)
+        if ($pct -ge 3 -and $pct -lt 100 -and $decorrido.TotalSeconds -ge 5) {
+            $restante = [TimeSpan]::FromSeconds($decorrido.TotalSeconds * (100 - $pct) / $pct)
+            $txt += '   |   {0}%   |   faltam cerca de {1} (estimativa)' -f $pct, (Format-Duracao $restante)
+        } elseif ($pct -ge 0) {
+            $txt += '   |   {0}%' -f $pct
+        } elseif ($c.Dica) {
+            $txt += '   |   ' + $c.Dica
+        }
+        $script:LblTempoItem.Text = $txt
+        $script:LblTempoGeral.Text = 'Total: {0}' -f (Format-Duracao ($agora - $t.Inicio))
+        if ($c.Cancelar) { Set-Status 'Cancelando: o item atual termina e os demais são pulados.' }
+        elseif ($c.Status) { Set-Status ([string]$c.Status) }
+        else { Set-Status ('Aplicando {0} de {1}...' -f $n, $t.Total) }
+    } catch { }
+    if ($t.Handle.IsCompleted) { Concluir-Trabalho }
+}
+
+function Concluir-Trabalho {
+    $script:Relogio.Stop()
+    $t = $script:Trabalho
+    $script:Trabalho = $null
+    try { [void]$t.PS.EndInvoke($t.Handle) }
+    catch { Write-Log ('ERRO na execução: {0}' -f $_.Exception.Message) }
+    Drenar-Log
+    $res = $script:Canal.Resultado
+    try { $t.PS.Dispose(); $t.RS.Close(); $t.RS.Dispose() } catch { }
+    Mostrar-Progresso $false
+    Set-Botoes $true
+    if (-not $res) { $res = @{ Ok = 0; Falhas = 0; Pulados = 0; Ganho = [int64]0; Interrompido = $true } }
+    if ($res.Interrompido -and $res.Ok -eq 0 -and $res.Falhas -eq 0) {
+        Set-Status 'Nada foi aplicado.'
+        return
+    }
 
     Set-Status 'Atualizando a análise...'
     Analisar-Tudo
     $script:Tabs.SelectedTab = $script:AbaLog
 
-    $fim = "Concluído.`r`n`r`n{0} item(ns) aplicado(s), {1} falha(s).`r`nEspaço liberado: {2}" -f $ok, $falhas, (Format-Tam $ganhoTotal)
-    if ($sel.Contains('Arquivos')) { $fim += "`r`n`r`nOs arquivos grandes foram para a Lixeira: o espaço só é liberado quando você esvaziar a Lixeira." }
+    $fim = "Concluído.`r`n`r`n{0} item(ns) aplicado(s), {1} falha(s).`r`nEspaço liberado: {2}`r`nTempo total: {3}" -f $res.Ok, $res.Falhas, (Format-Tam $res.Ganho), (Format-Duracao ((Get-Date) - $t.Inicio))
+    if ($res.Pulados -gt 0) { $fim += "`r`n`r`nCancelado: {0} item(ns) não foram aplicados e continuam marcados para depois." -f $res.Pulados }
+    if ($t.TemArquivos -and -not $t.Definitivo) { $fim += "`r`n`r`nOs arquivos grandes foram para a Lixeira: o espaço só é liberado quando você esvaziar a Lixeira." }
     $fim += "`r`n`r`nReinicie o computador para tudo ter efeito. Reiniciar agora?"
     if ((Msg $fim 'YesNo' 'Information') -eq [System.Windows.Forms.DialogResult]::Yes) {
         Restart-Computer -Force
+    }
+}
+
+function Cancelar-Trabalho {
+    if (-not $script:Trabalho -or -not $script:Canal) { return }
+    $script:Canal.Cancelar = $true
+    $script:BtnCancelar.Enabled = $false
+    $script:BtnCancelar.Text = 'Cancelando...'
+    Write-Log 'Cancelamento pedido: o item atual vai terminar e os demais serão pulados.'
+}
+
+function Atualizar-AcaoArquivos {
+    $g = $script:Grades['Arquivos']
+    if (-not $g -or -not $script:ChkDefinitivo) { return }
+    $acao = $AcaoLixeira
+    if ($script:ChkDefinitivo.Checked) { $acao = $AcaoExcluir }
+    foreach ($r in $g.Rows) {
+        $r.Tag.Acao = $acao
+        $r.Cells['Acao'].Value = $acao
+        if ($script:ChkDefinitivo.Checked) { $r.Cells['Acao'].Style.ForeColor = $CorRuim }
+        else { $r.Cells['Acao'].Style.ForeColor = [System.Drawing.Color]::Empty }
     }
 }
 
@@ -2127,7 +2459,24 @@ try {
     Nova-Aba 'Tarefas' 'Tarefas agendadas' 'Tarefas que o Windows e outros programas executam sozinhos (telemetria, atualizadores). Podem ser reativadas aqui mesmo.'
     Nova-Aba 'Ajustes' 'Privacidade e ajustes' 'Privacidade, propagandas, IA, desempenho (plano de energia, efeitos visuais) e limpeza automática. Itens já otimizados mostram a ação "Reverter", que volta ao padrão do Windows.'
     Nova-Aba 'Limpeza' 'Limpeza de disco' 'Arquivos que podem ser apagados para liberar espaço, compactação do Windows e otimização do disco. Os tamanhos são estimativas.'
-    Nova-Aba 'Arquivos' 'Arquivos grandes' 'Os 50 maiores arquivos (acima de 100 MB) nas pastas dos usuários: Área de Trabalho, Documentos, Downloads, Vídeos, Imagens, Músicas e OneDrive. Nada vem marcado. Os arquivos vão para a Lixeira (dá para recuperar). Dois cliques numa linha abrem a pasta do arquivo.'
+    Nova-Aba 'Arquivos' 'Arquivos grandes' 'Os 50 maiores arquivos (acima de 100 MB) nas pastas dos usuários: Área de Trabalho, Documentos, Downloads, Vídeos, Imagens, Músicas e OneDrive. Nada vem marcado. Por padrão vão para a Lixeira (dá para recuperar); marque "Excluir definitivamente" para apagar de vez. Dois cliques numa linha abrem a pasta.'
+
+    # Arquivos grandes: o usuário escolhe entre Lixeira e exclusão definitiva
+    $script:ChkDefinitivo = New-Object System.Windows.Forms.CheckBox
+    $ChkDefinitivo.Text = 'Excluir definitivamente (sem passar pela Lixeira; não dá para recuperar)'
+    $ChkDefinitivo.AutoSize = $true
+    $ChkDefinitivo.ForeColor = $CorRuim
+    $ChkDefinitivo.Margin = New-Object System.Windows.Forms.Padding(16, 7, 0, 0)
+    $ChkDefinitivo.Add_CheckedChanged({
+        if ($this.Checked) {
+            $r = Msg ("Os arquivos marcados serão APAGADOS DE VEZ, sem passar pela Lixeira, e não poderão ser recuperados.`r`n`r`nUsar a exclusão definitiva?") 'YesNo' 'Warning' 2
+            if ($r -ne [System.Windows.Forms.DialogResult]::Yes) { $this.Checked = $false; return }
+        }
+        Atualizar-AcaoArquivos
+    })
+    $script:Barras['Arquivos'].Controls.Add($ChkDefinitivo)
+    $script:Barras['Arquivos'].Controls.SetChildIndex($ChkDefinitivo, 3)
+    [void]$script:Controlaveis.Add($ChkDefinitivo)
 
     $script:AbaLog = New-Object System.Windows.Forms.TabPage
     $AbaLog.Text = 'Registro'
@@ -2138,8 +2487,74 @@ try {
     $TxtLog.Dock = 'Fill'
     $TxtLog.Font = New-Object System.Drawing.Font('Consolas', 9)
     $TxtLog.BackColor = [System.Drawing.Color]::White
+    $TxtLog.Text = 'Nada foi aplicado ainda. Ao clicar em "Aplicar selecionados", cada passo aparece aqui (e também no arquivo otimizador-*.log, na pasta do programa).'
     $AbaLog.Controls.Add($TxtLog)
     $Tabs.TabPages.Add($AbaLog)
+    $Tabs.Add_SelectedIndexChanged({
+        if ($script:Tabs.SelectedTab -eq $script:AbaLog -and $script:LinhasLog.Count -gt 0) {
+            $script:TxtLog.SelectionStart = $script:TxtLog.TextLength
+            $script:TxtLog.ScrollToCaret()
+        }
+    })
+
+    # Painel de progresso (aparece durante a análise e ao aplicar)
+    $script:PainelProg = New-Object System.Windows.Forms.Panel
+    $PainelProg.Dock = 'Bottom'
+    $PainelProg.Height = 84
+    $PainelProg.Padding = New-Object System.Windows.Forms.Padding(10, 6, 10, 4)
+    $PainelProg.BackColor = [System.Drawing.Color]::FromArgb(245, 248, 252)
+    $PainelProg.Visible = $false
+    $tl = New-Object System.Windows.Forms.TableLayoutPanel
+    $tl.Dock = 'Fill'
+    $tl.ColumnCount = 3
+    $tl.RowCount = 3
+    [void]$tl.ColumnStyles.Add((New-Object System.Windows.Forms.ColumnStyle('Percent', 100)))
+    [void]$tl.ColumnStyles.Add((New-Object System.Windows.Forms.ColumnStyle('Absolute', 440)))
+    [void]$tl.ColumnStyles.Add((New-Object System.Windows.Forms.ColumnStyle('Absolute', 120)))
+    [void]$tl.RowStyles.Add((New-Object System.Windows.Forms.RowStyle('Absolute', 24)))
+    [void]$tl.RowStyles.Add((New-Object System.Windows.Forms.RowStyle('Absolute', 24)))
+    [void]$tl.RowStyles.Add((New-Object System.Windows.Forms.RowStyle('Absolute', 24)))
+    $script:LblProg = New-Object System.Windows.Forms.Label
+    $LblProg.Dock = 'Fill'
+    $LblProg.AutoEllipsis = $true
+    $LblProg.TextAlign = 'MiddleLeft'
+    $LblProg.Font = New-Object System.Drawing.Font('Segoe UI', 9.5, [System.Drawing.FontStyle]::Bold)
+    $script:BarraGeral = New-Object System.Windows.Forms.ProgressBar
+    $BarraGeral.Dock = 'Fill'
+    $BarraGeral.Margin = New-Object System.Windows.Forms.Padding(3, 5, 8, 5)
+    $script:LblTempoGeral = New-Object System.Windows.Forms.Label
+    $LblTempoGeral.Dock = 'Fill'
+    $LblTempoGeral.TextAlign = 'MiddleLeft'
+    $script:BarraItem = New-Object System.Windows.Forms.ProgressBar
+    $BarraItem.Dock = 'Fill'
+    $BarraItem.Margin = New-Object System.Windows.Forms.Padding(3, 5, 8, 5)
+    $BarraItem.MarqueeAnimationSpeed = 30
+    $script:LblTempoItem = New-Object System.Windows.Forms.Label
+    $LblTempoItem.Dock = 'Fill'
+    $LblTempoItem.AutoEllipsis = $true
+    $LblTempoItem.TextAlign = 'MiddleLeft'
+    $script:BtnCancelar = New-Object System.Windows.Forms.Button
+    $BtnCancelar.Text = 'Cancelar'
+    $BtnCancelar.Dock = 'Fill'
+    $BtnCancelar.Margin = New-Object System.Windows.Forms.Padding(4, 12, 0, 12)
+    $BtnCancelar.Add_Click({ Cancelar-Trabalho })
+    $tl.Controls.Add($LblProg, 0, 0)
+    $tl.SetColumnSpan($LblProg, 2)
+    $tl.Controls.Add($BarraGeral, 0, 1)
+    $tl.Controls.Add($LblTempoGeral, 1, 1)
+    $tl.Controls.Add($BarraItem, 0, 2)
+    $tl.Controls.Add($LblTempoItem, 1, 2)
+    $tl.Controls.Add($BtnCancelar, 2, 0)
+    $tl.SetRowSpan($BtnCancelar, 3)
+    $PainelProg.Controls.Add($tl)
+
+    # Relógio que acompanha a execução em segundo plano
+    $script:Relogio = New-Object System.Windows.Forms.Timer
+    $Relogio.Interval = 400
+    $Relogio.Add_Tick({
+        try { Atualizar-Progresso }
+        catch { $script:Relogio.Stop(); Write-Log ('ERRO ao acompanhar a execução: {0}' -f $_.Exception.Message) }
+    })
 
     # Rodapé: perfil + ponto de restauração (esquerda), botões (direita)
     $rodape = New-Object System.Windows.Forms.Panel
@@ -2198,11 +2613,22 @@ try {
     $LblStatus.TextAlign = 'MiddleLeft'
     [void]$barraStatus.Items.Add($LblStatus)
 
+    # A ordem importa para o encaixe: progresso fica logo acima do rodapé
     $Form.Controls.Add($Tabs)
     $Form.Controls.Add($topo)
+    $Form.Controls.Add($PainelProg)
     $Form.Controls.Add($rodape)
     $Form.Controls.Add($barraStatus)
     $Tabs.BringToFront()
+
+    # Não deixa fechar a janela no meio da execução
+    $Form.Add_FormClosing({
+        param($s, $e)
+        if ($script:Trabalho) {
+            $e.Cancel = $true
+            Msg 'Ainda há itens sendo aplicados. Clique em "Cancelar" e espere o item atual terminar antes de fechar.' 'OK' 'Warning' | Out-Null
+        }
+    })
 
     $Form.Add_Shown({
         $script:Form.Activate()
