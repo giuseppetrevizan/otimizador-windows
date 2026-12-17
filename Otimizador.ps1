@@ -62,6 +62,23 @@ $GuidEquilibrado = '381b4222-f694-41f0-9685-ff5bb260df2e'
 $TarefaPasta = '\Otimizador\'
 $TarefaNome = 'Limpeza mensal'
 $TarefaRede = 'Seguir selecao da rede'
+$TarefaAviso = 'Aviso da limpeza'
+$ClsidMenuClassico = 'HKCU:\Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}'
+$BuildWindows = [Environment]::OSVersion.Version.Build
+# Notificação do Windows (toast). Usa o identificador do Windows PowerShell, que
+# existe em todo Windows 10/11, para não precisar registrar um app próprio.
+$CodigoNotificacao = @'
+param([string]$Titulo, [string]$Texto)
+try {
+    $null = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
+    $null = [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime]
+    $e = [System.Security.SecurityElement]
+    $xml = [Windows.Data.Xml.Dom.XmlDocument]::new()
+    $xml.LoadXml(('<toast><visual><binding template="ToastGeneric"><text>{0}</text><text>{1}</text></binding></visual></toast>' -f $e::Escape($Titulo), $e::Escape($Texto)))
+    $aviso = [Windows.UI.Notifications.ToastNotification]::new($xml)
+    [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe').Show($aviso)
+} catch { }
+'@
 $ChaveOtimizador = 'HKLM:\SOFTWARE\Otimizador'
 $script:Silencioso = $false
 $OrdemAplicacao = @('Ajustes', 'Servicos', 'Tarefas', 'Inicializacao', 'Apps', 'Programas', 'Limpeza', 'Arquivos')
@@ -286,9 +303,11 @@ function Valor($caminho, $nome, $otimizado, $padrao, $tipo = 'DWord') {
     # $padrao = $null -> ao reverter, o valor é apagado (volta ao padrão do Windows)
     [pscustomobject]@{ P = $caminho; N = $nome; V = $otimizado; D = $padrao; T = $tipo }
 }
-function Ajuste($id, $nome, $desc, $nivel, $valores, $tipo = 'Reg') {
+function Ajuste($id, $nome, $desc, $nivel, $valores, $tipo = 'Reg', [int]$minBuild = 0) {
     # Tipo: Reg (valores do registro) | Energia (plano de energia) | Agendamento (tarefa de limpeza)
-    [pscustomobject]@{ Id = $id; Nome = $nome; Desc = $desc; Nivel = $nivel; Itens = @($valores); Tipo = $tipo }
+    #       | MenuClassico (chave que precisa ser criada/apagada inteira)
+    # minBuild: só aparece a partir desta versão do Windows (22000 = Windows 11)
+    [pscustomobject]@{ Id = $id; Nome = $nome; Desc = $desc; Nivel = $nivel; Itens = @($valores); Tipo = $tipo; MinBuild = $minBuild }
 }
 $CDM = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager'
 $CatalogoAjustes = @(
@@ -358,6 +377,17 @@ $CatalogoAjustes = @(
     (Ajuste 'Transparencia' 'Efeito de transparência' 'Desliga a transparência do Iniciar e da barra de tarefas. Ajuda em PCs mais fracos.' 'Opcional' @(
         (Valor 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' 'EnableTransparency' 0 1))),
     (Ajuste 'LimpezaMensal' 'Limpeza automática mensal' 'Cria uma tarefa que, a cada 4 semanas, apaga sozinha temporários com mais de 7 dias, downloads do Windows Update e relatórios de erro.' 'Opcional' @() 'Agendamento'),
+    (Ajuste 'Acessibilidade' 'Atalhos de acessibilidade (Shift 5 vezes)' 'Desliga os atalhos que ligam sem querer as Teclas de Aderência (Shift 5 vezes), Teclas de Filtragem (Shift direito por 8 s) e Teclas de Alternância (Num Lock por 5 s). Comum em caixas e balcões. Os recursos continuam disponíveis nas Configurações.' 'Recomendado' @(
+        (Valor 'HKCU:\Control Panel\Accessibility\StickyKeys' 'Flags' '506' '510' 'String'),
+        (Valor 'HKCU:\Control Panel\Accessibility\Keyboard Response' 'Flags' '122' '126' 'String'),
+        (Valor 'HKCU:\Control Panel\Accessibility\ToggleKeys' 'Flags' '58' '62' 'String'))),
+    (Ajuste 'AppsFabricante' 'Apps de fabricantes instalados sozinhos' 'Impede o Windows de baixar sozinho apps e informações de fabricantes ao conectar dispositivos (monitores, mouses, impressoras), como os apps da LG, Asus ou HP.' 'Recomendado' @(
+        (Valor 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Device Metadata' 'PreventDeviceMetadataFromNetwork' 1 $null))),
+    (Ajuste 'Extensoes' 'Mostrar extensões dos arquivos' 'Mostra o final do nome dos arquivos (.pdf, .exe, .docx). Ajuda a perceber golpes como "boleto.pdf.exe". Vale após reabrir o Explorador.' 'Recomendado' @(
+        (Valor 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced' 'HideFileExt' 0 1))),
+    (Ajuste 'FinalizarTarefa' '"Finalizar tarefa" na barra de tarefas' 'Adiciona "Finalizar tarefa" ao clicar com o botão direito num programa da barra de tarefas, para fechar um programa travado sem abrir o Gerenciador de Tarefas.' 'Opcional' @(
+        (Valor 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced\TaskbarDeveloperSettings' 'TaskbarEndTask' 1 $null)) 'Reg' 22631),
+    (Ajuste 'MenuClassico' 'Menu de contexto clássico' 'Volta o menu do botão direito do Windows 10 (sem precisar clicar em "Mostrar mais opções"). Vale após reiniciar o Explorador ou o computador.' 'Opcional' @() 'MenuClassico' 22000),
     (Ajuste 'SegundoPlano' 'Apps da Store em segundo plano' 'Impede apps da Store de rodarem escondidos. ATENÇÃO: apps como WhatsApp podem parar de notificar.' 'Cuidado' @(
         (Valor 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy' 'LetAppsRunInBackground' 2 $null)))
 )
@@ -440,6 +470,28 @@ function Aguardar-Processo($proc) {
 # Progresso do item atual (0 a 100). Sem efeito fora da execução em segundo plano.
 function Set-Progresso([int]$pct) {
     if ($script:Canal) { $script:Canal.Pct = [Math]::Max(0, [Math]::Min(100, $pct)) }
+}
+
+function Mostrar-Notificacao([string]$titulo, [string]$texto) {
+    try { & ([scriptblock]::Create($CodigoNotificacao)) $titulo $texto } catch { }
+}
+
+# Comando (codificado) que a tarefa "Aviso da limpeza" roda na sessão de quem está usando o PC
+function Novo-ComandoAviso {
+    $cmd = '$t = Get-Content -LiteralPath (Join-Path $env:ProgramData ''Otimizador\ultima-limpeza.txt'') -Raw -Encoding UTF8 -ErrorAction Stop' + "`n" +
+           '& {' + "`n" + $CodigoNotificacao + "`n" + '} ''Otimizador do Windows'' $t'
+    return [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($cmd))
+}
+
+# Para a busca: minúsculas e sem acentos ("Serviço" acha "servico")
+function Sem-Acento([string]$texto) {
+    if (-not $texto) { return '' }
+    $decomposto = $texto.Normalize([System.Text.NormalizationForm]::FormD)
+    $sb = New-Object System.Text.StringBuilder
+    foreach ($ch in $decomposto.ToCharArray()) {
+        if ([System.Globalization.CharUnicodeInfo]::GetUnicodeCategory($ch) -ne [System.Globalization.UnicodeCategory]::NonSpacingMark) { [void]$sb.Append($ch) }
+    }
+    return $sb.ToString().ToLowerInvariant()
 }
 
 function Format-Duracao([TimeSpan]$t) {
@@ -727,10 +779,19 @@ function Criar-LimpezaAgendada {
     $principal = New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -LogonType ServiceAccount -RunLevel Highest
     $config = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Hours 2)
     Register-ScheduledTask -TaskPath $TarefaPasta -TaskName $TarefaNome -Action $acao -Trigger $gatilho -Principal $principal -Settings $config -Description 'Limpeza automática do Otimizador do Windows' -Force -ErrorAction Stop | Out-Null
+    # Tarefa sem horário, disparada pela limpeza, que mostra o aviso para quem estiver usando o PC
+    try {
+        $ps = Join-Path $Sys32 'WindowsPowerShell\v1.0\powershell.exe'
+        $acaoAviso = New-ScheduledTaskAction -Execute $ps -Argument ('-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -EncodedCommand {0}' -f (Novo-ComandoAviso))
+        $usuarios = New-ScheduledTaskPrincipal -GroupId 'S-1-5-32-545' -RunLevel Limited      # grupo Usuários
+        $configAviso = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 5)
+        Register-ScheduledTask -TaskPath $TarefaPasta -TaskName $TarefaAviso -Action $acaoAviso -Principal $usuarios -Settings $configAviso -Description 'Mostra o resultado da limpeza automática do Otimizador do Windows' -Force -ErrorAction Stop | Out-Null
+    } catch { Write-Log ('   (aviso da limpeza não configurado: {0})' -f $_.Exception.Message) }
 }
 
 function Remover-LimpezaAgendada {
     Unregister-ScheduledTask -TaskPath $TarefaPasta -TaskName $TarefaNome -Confirm:$false -ErrorAction Stop
+    Unregister-ScheduledTask -TaskPath $TarefaPasta -TaskName $TarefaAviso -Confirm:$false -ErrorAction SilentlyContinue
     Remover-CopiasSemUso
 }
 
@@ -883,6 +944,12 @@ function Executar-SelecaoSilenciosa([string]$caminho, [bool]$mostrarResumo) {
     }
     Copiar-LogParaRede $caminho
 
+    if (-not $mostrarResumo -and ($res.Ok -gt 0 -or $res.Falhas -gt 0)) {
+        $aviso = 'Seleção da rede aplicada: {0} item(ns), {1} falha(s).' -f $res.Ok, $res.Falhas
+        if ($res.Ok -gt 0 -and $criarPonto) { $aviso += ' Reinicie quando for conveniente.' }
+        Mostrar-Notificacao 'Otimizador do Windows' $aviso
+    }
+
     if ($mostrarResumo) {
         $texto = "Seleção aplicada neste computador.`r`n`r`n{0} item(ns) aplicado(s), {1} falha(s), {2} já estavam em dia.`r`nEspaço liberado: {3}`r`n`r`nRegistro: {4}" -f $res.Ok, $res.Falhas, $emDia, (Format-Tam $res.Ganho), $script:LogArq
         if ($res.Ok -gt 0) { $texto += "`r`n`r`nReinicie o computador quando for conveniente." }
@@ -895,6 +962,14 @@ function Executar-SelecaoSilenciosa([string]$caminho, [bool]$mostrarResumo) {
 }
 
 # ---------- Cache de navegadores ----------
+
+# Pastas que grandes atualizações e o Assistente de Atualização deixam na raiz do disco
+function Get-PastasSobrasUpgrade {
+    foreach ($n in @('$WinREAgent', '$SysReset', '$Windows.~WS', '$GetCurrent')) {
+        $p = Join-Path $env:SystemDrive $n
+        if (Test-Path -LiteralPath $p) { $p }
+    }
+}
 
 function Get-PastasCacheNavegador {
     $pastas = @()
@@ -1239,6 +1314,15 @@ function Analisar-VisaoGeral {
 function Get-ItensApps {
     $script:Perfis = Get-Perfis
     $itens = @()
+    # Nome traduzido de cada app, como aparece no menu Iniciar (ex.: "Microsoft To Do")
+    $nomesIniciar = @{}
+    try {
+        foreach ($a in @(Get-StartApps -ErrorAction Stop)) {
+            if ([string]$a.AppID -match '^([^!\\]+_[a-z0-9]{13})!') {
+                if (-not $nomesIniciar.ContainsKey($Matches[1])) { $nomesIniciar[$Matches[1]] = [string]$a.Name }
+            }
+        }
+    } catch { }
     $pacotes = @(Get-AppxPackage -AllUsers -ErrorAction SilentlyContinue | Where-Object {
         -not $_.IsFramework -and -not $_.NonRemovable -and $_.SignatureKind -ne 'System'
     })
@@ -1254,8 +1338,10 @@ function Get-ItensApps {
             $nome = $conhecido[1]; $desc = $conhecido[2]; $nivel = $conhecido[3]
         } else {
             $nome = $nomePac; $desc = 'App instalado que não está na lista de conhecidos. Remova só se tiver certeza.'; $nivel = 'Opcional'
+            $familia = [string]$g.Group[0].PackageFamilyName
+            if ($familia -and $nomesIniciar.ContainsKey($familia)) { $nome = $nomesIniciar[$familia] }
         }
-        $itens += Novo-Item 'App' $nomePac $nome $desc $nomePac 'Remover' $nivel ($nivel -eq 'Recomendado') $null
+        $itens += Novo-Item 'App' $nomePac $nome $desc $nomePac 'Remover' $nivel ($nivel -eq 'Recomendado') ([bool]$conhecido)
     }
     return $itens | Sort-Object -Property @{ Expression = { Ordem-Nivel $_.Nivel } }, Nome
 }
@@ -1399,6 +1485,7 @@ function Get-ItensTarefas {
 function Get-ItensAjustes {
     $itens = @()
     foreach ($a in $CatalogoAjustes) {
+        if ($a.MinBuild -and $BuildWindows -lt $a.MinBuild) { continue }   # recurso que não existe nesta versão do Windows
         $nivel = $a.Nivel
         $desc = $a.Desc
         switch ($a.Tipo) {
@@ -1407,6 +1494,7 @@ function Get-ItensAjustes {
                 if ($script:Diag.Notebook) { $nivel = 'Opcional'; $desc = $desc + ' Em notebook, gasta mais bateria.' }
             }
             'Agendamento' { $aplicado = Test-LimpezaAgendada }
+            'MenuClassico' { $aplicado = Test-Path -LiteralPath (Join-Path $ClsidMenuClassico 'InprocServer32') }
             default {
                 $aplicado = $true
                 foreach ($v in $a.Itens) {
@@ -1429,6 +1517,12 @@ function Get-ItensLimpeza {
     $wer = [int64]0
     foreach ($p in @('ReportArchive', 'ReportQueue')) { $wer += Get-TamPasta (Join-Path $env:ProgramData "Microsoft\Windows\WER\$p") }
     $itens += Novo-ItemLimpeza 'WER' 'Relatórios de erro' 'Relatórios de travamentos antigos.' $wer 'Limpar' 'Recomendado' $true
+    $sobras = @(Get-PastasSobrasUpgrade)
+    if ($sobras.Count -gt 0) {
+        $tamSobras = [int64]0
+        foreach ($p in $sobras) { $tamSobras += Get-TamPasta $p }
+        $itens += Novo-ItemLimpeza 'Sobras' 'Sobras de atualizações do Windows' ('Pastas temporárias deixadas por atualizações grandes e pelo Assistente de Atualização: {0}.' -f (($sobras | ForEach-Object { Split-Path -Leaf $_ }) -join ', ')) $tamSobras 'Limpar' 'Recomendado' $true
+    }
     $nav = [int64]0
     foreach ($p in @(Get-PastasCacheNavegador)) { $nav += Get-TamPasta $p }
     $itens += Novo-ItemLimpeza 'Navegadores' 'Cache dos navegadores' 'Cache do Chrome, Edge, Brave e Firefox. Senhas, histórico e logins NÃO são apagados. Feche o navegador antes para limpar tudo.' $nav 'Limpar' 'Opcional' $false
@@ -1567,6 +1661,9 @@ function Executar-Limpeza($id) {
         'WER' {
             foreach ($p in @('ReportArchive', 'ReportQueue')) { Limpar-Conteudo (Join-Path $env:ProgramData "Microsoft\Windows\WER\$p") }
         }
+        'Sobras' {
+            foreach ($p in @(Get-PastasSobrasUpgrade)) { Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction SilentlyContinue }
+        }
         'Navegadores' {
             if (Get-Process -Name chrome, msedge, firefox, brave -ErrorAction SilentlyContinue) {
                 Write-Log '   aviso: há navegador aberto; arquivos em uso são pulados (feche o navegador para limpar tudo)'
@@ -1625,6 +1722,15 @@ function Executar-Item($it) {
                 }
                 'Agendamento' {
                     if ($aplicar) { Criar-LimpezaAgendada } else { Remover-LimpezaAgendada }
+                }
+                'MenuClassico' {
+                    if ($aplicar) {
+                        $chave = Join-Path $ClsidMenuClassico 'InprocServer32'
+                        if (-not (Test-Path -LiteralPath $chave)) { New-Item -Path $chave -Force -ErrorAction Stop | Out-Null }
+                        Set-ItemProperty -LiteralPath $chave -Name '(default)' -Value '' -ErrorAction Stop
+                    } elseif (Test-Path -LiteralPath $ClsidMenuClassico) {
+                        Remove-Item -LiteralPath $ClsidMenuClassico -Recurse -Force -ErrorAction Stop
+                    }
                 }
                 default {
                     foreach ($v in $a.Itens) {
@@ -1783,7 +1889,7 @@ function Executar-LimpezaAutomatica {
     $script:LogArq = Join-Path $pastaLog 'limpeza-automatica.log'
     Write-Log '================ LIMPEZA AUTOMÁTICA ================'
     $antes = Get-Livre
-    foreach ($id in @('TempWin', 'WU', 'DO', 'WER')) {
+    foreach ($id in @('TempWin', 'WU', 'DO', 'WER', 'Sobras')) {
         try { Executar-Limpeza $id; Write-Log ('[OK]     {0}' -f $id) }
         catch { Write-Log ('[FALHOU] {0}: {1}' -f $id, (Resumir-Erro $_.Exception.Message)) }
     }
@@ -1797,7 +1903,14 @@ function Executar-LimpezaAutomatica {
             Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
     }
     Write-Log ('[OK]     Temporários dos usuários (mais de 7 dias)')
-    Write-Log ('Liberado: {0}' -f (Format-Tam ((Get-Livre) - $antes)))
+    $liberado = Format-Tam ((Get-Livre) - $antes)
+    Write-Log ('Liberado: {0}' -f $liberado)
+    # Esta tarefa roda como SYSTEM, sem tela: o aviso aparece pela tarefa "Aviso da limpeza",
+    # que roda na sessão de quem está usando o computador.
+    try {
+        Set-Content -LiteralPath (Join-Path $pastaLog 'ultima-limpeza.txt') -Value ('Limpeza automática concluída: {0} liberados.' -f $liberado) -Encoding UTF8
+        Start-ScheduledTask -TaskPath $TarefaPasta -TaskName $TarefaAviso -ErrorAction Stop
+    } catch { Write-Log ('   (aviso na tela não enviado: {0})' -f $_.Exception.Message) }
 }
 
 # ---------- Modo automático (tarefa agendada): sem janela ----------
@@ -1952,6 +2065,7 @@ function Preencher-Grade($grade, $itens) {
         if ($it.Estado) { $recTxt = $it.Estado }
         $i = $grade.Rows.Add($it.Marcar, $it.Nome, $it.Descricao, $it.Info, $acaoTxt, $recTxt)
         $linha = $grade.Rows[$i]
+        $it | Add-Member -NotePropertyName Busca -NotePropertyValue (Sem-Acento ('{0} {1} {2} {3}' -f $it.Nome, $it.Descricao, $it.Info, $recTxt)) -Force
         $linha.Tag = $it
         $cel = $linha.Cells['Nivel']
         if ($it.Estado) {
@@ -1970,10 +2084,31 @@ function Preencher-Grade($grade, $itens) {
     $script:Preenchendo = $false
 }
 
+# Mostra só as linhas que contêm o texto buscado (em todas as abas)
+function Aplicar-Filtro {
+    $termo = ''
+    if ($script:TxtBusca) { $termo = Sem-Acento $script:TxtBusca.Text.Trim() }
+    $achados = 0
+    foreach ($k in @($script:Grades.Keys)) {
+        $g = $script:Grades[$k]
+        $g.CurrentCell = $null
+        foreach ($r in $g.Rows) {
+            $vis = (-not $termo) -or ([string]$r.Tag.Busca).Contains($termo)
+            if ($r.Visible -ne $vis) { $r.Visible = $vis }
+            if ($vis) { $achados++ }
+        }
+    }
+    if ($script:LblBusca) {
+        if ($termo) { $script:LblBusca.Text = ('{0} item(ns) encontrado(s) em todas as abas. Os botões "Marcar" agem só nos itens visíveis. Esc limpa a busca.' -f $achados) }
+        else        { $script:LblBusca.Text = 'Procura pelo nome e pela descrição em todas as abas.' }
+    }
+}
+
 function Marcar-Grade($grade, $modo) {
     $script:Preenchendo = $true
     $marcados = 0; $feitos = 0
     foreach ($r in $grade.Rows) {
+        if (-not $r.Visible) { continue }      # com busca ativa, só os itens visíveis
         switch ($modo) {
             'rec'    { $v = [bool]$r.Tag.Marcar }
             'todos'  { $v = (($r.Tag.Nivel -ne 'Cuidado') -and -not $r.Tag.Estado) }
@@ -2012,7 +2147,7 @@ function Marcar-PorPerfil([string]$perfil, [string]$aba, $it) {
         'Completo' {
             if ($it.Nivel -eq 'Recomendado') { return $true }
             switch ($aba) {
-                'Apps'          { return ($it.Nome -ne $it.Id) }      # só os conhecidos do catálogo
+                'Apps'          { return [bool]$it.Dados }           # só os conhecidos do catálogo
                 'Inicializacao' { return $false }                      # podem ser programas do trabalho
                 'Tarefas'       { return ($it.Dados -ne '\') }         # só as do catálogo
                 'Limpeza'       { return ($it.Id -ne 'Lixeira') }
@@ -2171,6 +2306,7 @@ function Analisar-Tudo {
             Preencher-Grade $script:Grades[$k] $itens
         }
         Atualizar-AcaoArquivos
+        if ($script:TxtBusca -and $script:TxtBusca.Text) { Aplicar-Filtro }
     } finally {
         Mostrar-Progresso $false
         Set-Botoes $true
@@ -2776,6 +2912,32 @@ try {
     $topo.Controls.Add($lblTitulo)
     $topo.Controls.Add($lblSub)
 
+    # Busca em todas as abas
+    $barraBusca = New-Object System.Windows.Forms.FlowLayoutPanel
+    $barraBusca.Dock = 'Top'
+    $barraBusca.Height = 34
+    $barraBusca.WrapContents = $false
+    $barraBusca.Padding = New-Object System.Windows.Forms.Padding(10, 5, 10, 0)
+    $lblBuscar = New-Object System.Windows.Forms.Label
+    $lblBuscar.Text = 'Buscar:'
+    $lblBuscar.AutoSize = $true
+    $lblBuscar.Margin = New-Object System.Windows.Forms.Padding(0, 5, 4, 0)
+    $script:TxtBusca = New-Object System.Windows.Forms.TextBox
+    $TxtBusca.Width = 260
+    $TxtBusca.Add_TextChanged({ Aplicar-Filtro })
+    $TxtBusca.Add_KeyDown({
+        param($s, $e)
+        if ($e.KeyCode -eq [System.Windows.Forms.Keys]::Escape) { $s.Text = ''; $e.SuppressKeyPress = $true }
+    })
+    $script:LblBusca = New-Object System.Windows.Forms.Label
+    $LblBusca.AutoSize = $true
+    $LblBusca.ForeColor = $CorSuave
+    $LblBusca.Margin = New-Object System.Windows.Forms.Padding(10, 5, 0, 0)
+    $LblBusca.Text = 'Procura pelo nome e pela descrição em todas as abas.'
+    $barraBusca.Controls.Add($lblBuscar)
+    $barraBusca.Controls.Add($TxtBusca)
+    $barraBusca.Controls.Add($LblBusca)
+
     # Abas
     $script:Tabs = New-Object System.Windows.Forms.TabControl
     $Tabs.Dock = 'Fill'
@@ -2970,6 +3132,7 @@ try {
 
     # A ordem importa para o encaixe: progresso fica logo acima do rodapé
     $Form.Controls.Add($Tabs)
+    $Form.Controls.Add($barraBusca)
     $Form.Controls.Add($topo)
     $Form.Controls.Add($PainelProg)
     $Form.Controls.Add($rodape)
