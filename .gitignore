@@ -1,0 +1,15 @@
+# Gerados pelo Otimizador ao rodar
+*.log
+backup-registro-*/
+backup-path-*.txt
+selecao-otimizador.json
+
+# Pacotes e executáveis (são gerados nos Releases pelo GitHub Actions)
+*.zip
+*.exe
+
+# Sistema / editores
+Thumbs.db
+desktop.ini
+.DS_Store
+.vscode/
