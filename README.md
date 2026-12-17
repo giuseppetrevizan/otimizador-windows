@@ -35,7 +35,7 @@ Programa com janela para **Windows 10/11**. Ele faz um diagnóstico completo do 
 2. Dê **dois cliques** em **`Otimizador.exe`** (ou **`Otimizador.cmd`**) e clique em **Sim** no UAC.
 3. Espere a análise terminar (de 30 segundos a alguns minutos). Uma barra de progresso mostra a etapa atual.
 4. Leia a **Visão geral**: o resumo no topo mostra o que é urgente.
-5. Escolha um **perfil** no rodapé ou marque os itens à mão em cada aba. Clicar em qualquer parte da linha (ou apertar **Espaço**) marca ou desmarca.
+5. Escolha um **perfil** no rodapé ou marque os itens à mão em cada aba. Clicar em qualquer parte da linha (ou apertar **Espaço**) marca ou desmarca. Use o campo **Buscar**, acima das abas, para achar um item pelo nome ou pela descrição em todas as abas (acentos não importam; **Esc** limpa).
 6. Clique em **Aplicar selecionados**, confira o resumo e confirme.
 7. Acompanhe o progresso (veja abaixo) e a aba **Registro**, que mostra cada passo. No final, o programa oferece reiniciar o computador.
 
@@ -53,13 +53,13 @@ Enquanto os itens são aplicados, a janela continua respondendo e mostra:
 | Aba | O que mostra | O que faz |
 |-----|--------------|-----------|
 | **Visão geral** | Windows e prazo de suporte, compatibilidade com Windows 11, processador, memória, tempo de inicialização, discos (HD ou SSD, saúde, SMART, temperatura, desgaste), espaço livre, antivírus, firewall, Windows Update, PATH | Mostra um resumo com o que é **urgente** e o que merece **atenção**. Tem botões de manutenção (veja abaixo) |
-| **Apps pré-instalados** | Apps da Microsoft Store (Notícias, Clima, Xbox, Solitaire, Clipchamp, Copilot, Candy Crush...) | Remove o app e impede que volte em contas novas |
+| **Apps pré-instalados** | Apps da Microsoft Store (Notícias, Clima, Xbox, Solitaire, Clipchamp, Copilot, Candy Crush...). Apps fora da lista de conhecidos aparecem com o nome do menu Iniciar | Remove o app e impede que volte em contas novas |
 | **Programas instalados** | Programas tradicionais (o mesmo que "Adicionar ou remover programas") | Abre o desinstalador de cada programa, um por vez |
 | **Inicialização** | Programas que abrem sozinhos ao ligar o PC | Desativa ou reativa, igual ao Gerenciador de Tarefas. O programa continua instalado |
 | **Serviços** | Serviços desnecessários (telemetria, Xbox, Fax, Mapas...) | Desativa ou volta ao padrão do Windows |
 | **Tarefas agendadas** | Tarefas de telemetria e atualizadores de outros programas | Desativa ou reativa |
-| **Privacidade e ajustes** | Telemetria, ID de anúncio, propagandas, apps instalados sozinhos, Widgets, Bing no Iniciar, Game DVR, IA, **plano de energia Alto desempenho**, **efeitos visuais leves**, transparência, **limpeza automática mensal** | Aplica ou reverte cada ajuste |
-| **Limpeza de disco** | Temporários, Windows Update, relatórios de erro, **cache dos navegadores**, lixeira, Windows.old, hibernação, Recall, **compactar o Windows**, **desfragmentar/TRIM** | Apaga ou otimiza e mostra quanto espaço foi liberado |
+| **Privacidade e ajustes** | Telemetria, ID de anúncio, propagandas, apps instalados sozinhos, Widgets, Bing no Iniciar, Game DVR, IA, **plano de energia Alto desempenho**, **efeitos visuais leves**, transparência, **limpeza automática mensal**, **atalhos de acessibilidade** (o aviso das Teclas de Aderência ao apertar Shift 5 vezes), **apps de fabricantes instalados sozinhos**, **extensões dos arquivos** e, no Windows 11, **"Finalizar tarefa"** na barra e **menu de contexto clássico** | Aplica ou reverte cada ajuste |
+| **Limpeza de disco** | Temporários, Windows Update, relatórios de erro, **sobras de atualizações grandes** (`$WinREAgent`, `$SysReset`, `$Windows.~WS`, `$GetCurrent`), **cache dos navegadores**, lixeira, Windows.old, hibernação, Recall, **compactar o Windows**, **desfragmentar/TRIM** | Apaga ou otimiza e mostra quanto espaço foi liberado |
 | **Arquivos grandes** | Os 50 maiores arquivos (acima de 100 MB) nas pastas dos usuários | Move para a Lixeira ou, com a opção **Excluir definitivamente** marcada, apaga de vez. Dois cliques na linha abrem a pasta do arquivo |
 | **Registro** | Tudo o que foi feito, item por item | Também é salvo em `otimizador-AAAAMMDD-HHMMSS.log` na pasta do programa |
 
@@ -155,7 +155,9 @@ Apps essenciais, como Microsoft Store, Segurança do Windows, codecs de vídeo e
 
 ## Limpeza automática mensal
 
-Ativada em **Privacidade e ajustes → Limpeza automática mensal**. Cria a tarefa `\Otimizador\Limpeza mensal` no Agendador de Tarefas, que roda a cada 4 semanas (segunda-feira, 12h, ou assim que o PC ligar se estiver desligado nesse horário). Ela apaga temporários com mais de 7 dias, downloads do Windows Update, cache de entrega e relatórios de erro. O script é copiado para `C:\ProgramData\Otimizador` e o registro fica em `C:\ProgramData\Otimizador\limpeza-automatica.log`. Para desligar, use a ação **Reverter** no mesmo item.
+Ativada em **Privacidade e ajustes → Limpeza automática mensal**. Cria a tarefa `\Otimizador\Limpeza mensal` no Agendador de Tarefas, que roda a cada 4 semanas (segunda-feira, 12h, ou assim que o PC ligar se estiver desligado nesse horário). Ela apaga temporários com mais de 7 dias, downloads do Windows Update, cache de entrega e relatórios de erro. O script é copiado para `C:\ProgramData\Otimizador` e o registro fica em `C:\ProgramData\Otimizador\limpeza-automatica.log`. Ao terminar, aparece uma **notificação do Windows** para quem estiver usando o computador, com o espaço liberado. Para desligar, use a ação **Reverter** no mesmo item.
+
+No modo **Seguir pela rede**, o caixa também mostra uma notificação quando algum item da seleção é aplicado (nada aparece quando está tudo em dia).
 
 ## Problemas comuns
 
