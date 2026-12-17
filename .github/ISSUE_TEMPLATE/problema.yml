@@ -31,8 +31,6 @@ body:
       options:
         - Otimizador.exe
         - Otimizador.cmd (zip)
-        - SilenciarDefender.cmd
-        - LimparIA.cmd
     validations:
       required: true
   - type: input

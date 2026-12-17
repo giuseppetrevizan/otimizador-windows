@@ -34,8 +34,6 @@ Ao abrir o pull request, uma verificação automática confere a sintaxe dos scr
 |---------|----------|
 | `Otimizador.ps1` | Programa principal (interface + análise + execução) |
 | `Otimizador.cmd` | Lançador: pede administrador e abre o `.ps1` |
-| `SilenciarDefender.cmd` | Utilitário que silencia os avisos da Segurança do Windows |
-| `LimparIA.ps1` / `.cmd` | Versão simples, em texto, para IA e limpeza |
 | `.github/workflows/` | Verificação automática e geração do `.exe` nos Releases |
 
 ### Adicionar itens aos catálogos
