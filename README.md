@@ -11,7 +11,13 @@ Baixe a versão mais recente na página de **[Releases](https://github.com/giuse
 | **`Otimizador.exe`** | Mais simples: um arquivo só. Dê dois cliques e clique em **Sim** no UAC |
 | **`otimizador-windows-vX.Y.Z.zip`** | O mesmo programa em script (`Otimizador.cmd` + `.ps1`), para quem prefere ver o código que vai rodar |
 
-> **Aviso do SmartScreen:** o `.exe` não tem assinatura digital (certificados custam caro para um projeto gratuito). Na primeira vez o Windows pode mostrar "O Windows protegeu o computador". Clique em **Mais informações → Executar assim mesmo**. Se preferir, use a versão em script do `.zip`: o código é o mesmo que está neste repositório. Os hashes SHA256 de cada arquivo estão nas notas da release.
+> **Aviso do SmartScreen:** por enquanto o `.exe` não tem assinatura digital. Na primeira vez o Windows pode mostrar "O Windows protegeu o computador". Clique em **Mais informações → Executar assim mesmo**. Se preferir, use a versão em script do `.zip`: o código é o mesmo que está neste repositório. Os hashes SHA256 de cada arquivo estão nas notas da release.
+
+### Assinatura digital
+
+O pedido de assinatura gratuita para código aberto está em análise na SignPath Foundation. Quando for aprovado, o `Otimizador.exe` passa a sair assinado direto do GitHub Actions. Veja a [política de assinatura](CODE_SIGNING_POLICY.md).
+
+Free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org).
 
 > Os scripts **SilenciarDefender** e **LimparIA** agora ficam no repositório [utilitarios-windows](https://github.com/giuseppetrevizan/utilitarios-windows).
 
