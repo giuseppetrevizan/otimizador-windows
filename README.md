@@ -88,7 +88,9 @@ Em **nenhum** perfil são marcados: itens "Cuidado" (impressora, Bluetooth, driv
 
 ## Vários computadores
 
-Monte a seleção uma vez, no primeiro PC: deixe marcado exatamente o que quer e clique em **Salvar seleção** (gera um `.json`, por exemplo `loja.json`). Depois escolha um dos três jeitos abaixo. Em todos, itens que não existem no outro PC ou que já estão otimizados são ignorados.
+Monte a seleção uma vez, no primeiro PC: deixe marcado exatamente o que quer e clique em **Salvar seleção** (gera um `.json`, por exemplo `loja.json`). **PC já otimizado?** Ao salvar, o Otimizador oferece usar este PC como **modelo**: entram no arquivo também os itens que já aparecem como "Já otimizado" e os apps recomendados que não estão mais instalados (provavelmente removidos). Assim os outros PCs ficam iguais a este, mesmo que aqui não reste nada marcado.
+
+Depois escolha um dos três jeitos abaixo. Em todos, itens que não existem no outro PC ou que já estão otimizados são ignorados.
 
 | Jeito | Como funciona | Bom para |
 |-------|---------------|----------|
