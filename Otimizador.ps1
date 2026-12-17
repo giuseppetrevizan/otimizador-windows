@@ -8,8 +8,12 @@
 #  Executar pelo Otimizador.cmd (pede administrador sozinho).
 #  Windows PowerShell 5.1 + Windows Forms. Arquivo em UTF-8 com BOM.
 #
-#  Parâmetro -LimpezaAutomatica: usado pela tarefa agendada de limpeza
-#  mensal (roda sem janela, como SYSTEM).
+#  Parâmetros:
+#    -LimpezaAutomatica   tarefa agendada de limpeza mensal (sem janela, como SYSTEM)
+#    -Selecao <arq.json>  abre a janela já com os itens do arquivo marcados
+#    -Selecao <arq.json> -Silencioso [-Resumo]
+#                         aplica a seleção sem janela (tarefa "Seguir seleção
+#                         da rede" ou atalho .cmd); -Resumo mostra o resultado
 #
 #  Também é distribuído como Otimizador.exe (gerado com PS2EXE nos
 #  Releases do GitHub).
@@ -18,7 +22,12 @@
 #  SPDX-License-Identifier: GPL-3.0-only
 #  https://github.com/giuseppetrevizan/otimizador-windows
 # ============================================================
-param([switch]$LimpezaAutomatica)
+param(
+    [switch]$LimpezaAutomatica,
+    [string]$Selecao,
+    [switch]$Silencioso,
+    [switch]$Resumo
+)
 
 # Nomes que já existem antes do Otimizador definir os seus: o trabalhador em
 # segundo plano recebe só as funções e variáveis criadas por este script.
@@ -52,6 +61,15 @@ $GuidAltoDesempenho = '8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c'
 $GuidEquilibrado = '381b4222-f694-41f0-9685-ff5bb260df2e'
 $TarefaPasta = '\Otimizador\'
 $TarefaNome = 'Limpeza mensal'
+$TarefaRede = 'Seguir selecao da rede'
+$ChaveOtimizador = 'HKLM:\SOFTWARE\Otimizador'
+$script:Silencioso = $false
+$OrdemAplicacao = @('Ajustes', 'Servicos', 'Tarefas', 'Inicializacao', 'Apps', 'Programas', 'Limpeza', 'Arquivos')
+$TitulosPadrao = @{
+    Apps = 'Apps pré-instalados'; Programas = 'Programas instalados'; Inicializacao = 'Inicialização'
+    Servicos = 'Serviços'; Tarefas = 'Tarefas agendadas'; Ajustes = 'Privacidade e ajustes'
+    Limpeza = 'Limpeza de disco'; Arquivos = 'Arquivos grandes'
+}
 $AcaoLixeira = 'Mover p/ Lixeira'
 $AcaoExcluir = 'Excluir definitivamente'
 $script:LogArq = $null
@@ -525,6 +543,13 @@ function Novo-ItemLimpeza($id, $nome, $desc, [int64]$tam, $acao, $nivel, [bool]$
 }
 
 function Msg($texto, $botoes = 'OK', $icone = 'Information', [int]$botaoPadrao = 1) {
+    if ($script:Silencioso) {
+        # Sem ninguém na frente da tela: responde com o botão padrão da pergunta
+        $resp = 'OK'
+        if ($botoes -like 'Yes*') { $resp = @('Yes', 'No', 'Cancel')[$botaoPadrao - 1] }
+        Write-Log ('   (pergunta respondida automaticamente com "{0}": {1})' -f $resp, ([string]$texto -split "`r?`n")[0])
+        return [System.Windows.Forms.DialogResult]$resp
+    }
     $b = [System.Windows.Forms.MessageBoxButtons]$botoes
     $i = [System.Windows.Forms.MessageBoxIcon]$icone
     $d = [System.Windows.Forms.MessageBoxDefaultButton]('Button{0}' -f $botaoPadrao)
@@ -539,8 +564,9 @@ function Iniciar-Log {
 # A aba Registro é preenchida pela propriedade Text (e não por AppendText,
 # que no WinForms descarta o texto enquanto a aba ainda não foi exibida).
 function Add-LinhasLog([string[]]$linhas) {
-    if (-not $script:TxtLog -or -not $linhas -or $linhas.Count -eq 0) { return }
+    if ($null -eq $script:LinhasLog -or -not $linhas -or $linhas.Count -eq 0) { return }
     foreach ($l in $linhas) { [void]$script:LinhasLog.Add($l) }
+    if (-not $script:TxtLog) { return }
     $script:TxtLog.Text = [string]::Join([Environment]::NewLine, $script:LinhasLog.ToArray())
     $script:TxtLog.SelectionStart = $script:TxtLog.TextLength
     $script:TxtLog.ScrollToCaret()
@@ -667,22 +693,36 @@ function Test-LimpezaAgendada {
     return [bool](Get-ScheduledTask -TaskPath $TarefaPasta -TaskName $TarefaNome -ErrorAction SilentlyContinue)
 }
 
-function Criar-LimpezaAgendada {
+# Copia o programa para C:\ProgramData\Otimizador e devolve a ação da tarefa.
+# O programa roda sempre dessa cópia local, nunca da rede.
+function Novo-AcaoOtimizador([string]$argumentos) {
     $destino = Join-Path $env:ProgramData 'Otimizador'
     if (-not (Test-Path -LiteralPath $destino)) { New-Item -ItemType Directory -Path $destino -Force | Out-Null }
-    if ($ModoExe) {
-        # Versão .exe: copia o próprio executável
-        $copia = Join-Path $destino 'Otimizador.exe'
-        if ($ExeAtual -ne $copia) { Copy-Item -LiteralPath $ExeAtual -Destination $copia -Force -ErrorAction Stop }
-        $acao = New-ScheduledTaskAction -Execute $copia -Argument '-LimpezaAutomatica'
-    } else {
+    if ($ModoExe) { $origem = $ExeAtual; $copia = Join-Path $destino 'Otimizador.exe' }
+    else {
         $origem = $PSCommandPath
         if (-not $origem) { $origem = Join-Path $PastaApp 'Otimizador.ps1' }
         $copia = Join-Path $destino 'Otimizador.ps1'
-        if ($origem -ne $copia) { Copy-Item -LiteralPath $origem -Destination $copia -Force -ErrorAction Stop }
-        $ps = Join-Path $Sys32 'WindowsPowerShell\v1.0\powershell.exe'
-        $acao = New-ScheduledTaskAction -Execute $ps -Argument ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{0}" -LimpezaAutomatica' -f $copia)
     }
+    if ($origem -ne $copia) {
+        try { Copy-Item -LiteralPath $origem -Destination $copia -Force -ErrorAction Stop }
+        catch { if (-not (Test-Path -LiteralPath $copia)) { throw } }   # cópia em uso por outra tarefa: mantém a atual
+    }
+    if ($ModoExe) { return (New-ScheduledTaskAction -Execute $copia -Argument $argumentos) }
+    $ps = Join-Path $Sys32 'WindowsPowerShell\v1.0\powershell.exe'
+    return (New-ScheduledTaskAction -Execute $ps -Argument ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -STA -File "{0}" {1}' -f $copia, $argumentos))
+}
+
+function Remover-CopiasSemUso {
+    if (@(Get-ScheduledTask -TaskPath $TarefaPasta -ErrorAction SilentlyContinue).Count -gt 0) { return }
+    foreach ($arq in @('Otimizador.ps1', 'Otimizador.exe')) {
+        $copia = Join-Path $env:ProgramData ('Otimizador\' + $arq)
+        if (Test-Path -LiteralPath $copia) { Remove-Item -LiteralPath $copia -Force -ErrorAction SilentlyContinue }
+    }
+}
+
+function Criar-LimpezaAgendada {
+    $acao = Novo-AcaoOtimizador '-LimpezaAutomatica'
     $gatilho = New-ScheduledTaskTrigger -Weekly -WeeksInterval 4 -DaysOfWeek Monday -At '12:00'
     $principal = New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -LogonType ServiceAccount -RunLevel Highest
     $config = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Hours 2)
@@ -691,10 +731,167 @@ function Criar-LimpezaAgendada {
 
 function Remover-LimpezaAgendada {
     Unregister-ScheduledTask -TaskPath $TarefaPasta -TaskName $TarefaNome -Confirm:$false -ErrorAction Stop
-    foreach ($arq in @('Otimizador.ps1', 'Otimizador.exe')) {
-        $copia = Join-Path $env:ProgramData ('Otimizador\' + $arq)
-        if (Test-Path -LiteralPath $copia) { Remove-Item -LiteralPath $copia -Force -ErrorAction SilentlyContinue }
+    Remover-CopiasSemUso
+}
+
+# ---------- Seguir uma seleção da rede ----------
+
+function Ler-Selecao([string]$caminho) {
+    $bruto = Get-Content -LiteralPath $caminho -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+    return @($bruto | ForEach-Object { $_ } | Where-Object { $_.Tipo -and $_.Id -and $_.Acao })
+}
+
+function Chave-Item($tipo, $id, $acao) { return ('{0}|{1}|{2}' -f $tipo, $id, $acao) }
+
+# Unidade mapeada (Z:\...) vira caminho de rede (\\PC\pasta\...), que a tarefa enxerga
+function Resolver-CaminhoRede([string]$caminho) {
+    if ($caminho -match '^([A-Za-z]):\\(.*)$') {
+        $letra = $Matches[1] + ':'
+        $resto = $Matches[2]
+        $disco = Get-CimInstance -ClassName Win32_LogicalDisk -Filter ("DeviceID='{0}'" -f $letra) -ErrorAction SilentlyContinue
+        if ($disco -and $disco.DriveType -eq 4 -and $disco.ProviderName) { return (Join-Path $disco.ProviderName $resto) }
     }
+    return $caminho
+}
+
+# Limpezas rodam no máximo a cada 7 dias (leves) ou 30 dias (pesadas) no modo automático
+function Limpeza-Vencida([string]$id) {
+    $dias = 7
+    if (@('DISM', 'CompactOS', 'Otimizar', 'WinOld', 'Hiber', 'Recall') -contains $id) { $dias = 30 }
+    $ultima = [string](Ler-Reg (Join-Path $ChaveOtimizador 'UltimaLimpeza') $id)
+    if (-not $ultima) { return $true }
+    try { return (((Get-Date) - [datetime]::Parse($ultima, [Globalization.CultureInfo]::InvariantCulture)).TotalDays -ge $dias) }
+    catch { return $true }
+}
+
+function Marcar-LimpezaFeita([string]$id) {
+    Gravar-Reg (Join-Path $ChaveOtimizador 'UltimaLimpeza') $id ((Get-Date).ToString('o')) 'String'
+}
+
+function Test-TarefaRede {
+    return [bool](Get-ScheduledTask -TaskPath $TarefaPasta -TaskName $TarefaRede -ErrorAction SilentlyContinue)
+}
+
+# Roda na conta de quem está usando o PC (ex.: CAIXA), com privilégio elevado e sem
+# guardar senha: usa as credenciais de rede do próprio usuário para ler a pasta, e os
+# ajustes "por usuário" vão para a conta certa.
+function Criar-TarefaRede([string]$caminho) {
+    $acao = Novo-AcaoOtimizador ('-Selecao "{0}" -Silencioso' -f $caminho)
+    $usuario = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+    $principal = New-ScheduledTaskPrincipal -UserId $usuario -LogonType Interactive -RunLevel Highest
+    $aoEntrar = New-ScheduledTaskTrigger -AtLogOn -User $usuario
+    $aoEntrar.Delay = 'PT5M'                    # dá tempo para a rede ficar pronta
+    $diario = New-ScheduledTaskTrigger -Daily -At '06:00'
+    $config = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Hours 3)
+    Register-ScheduledTask -TaskPath $TarefaPasta -TaskName $TarefaRede -Action $acao -Trigger @($aoEntrar, $diario) -Principal $principal -Settings $config -Description ('Otimizador do Windows: aplica a seleção {0}' -f $caminho) -Force -ErrorAction Stop | Out-Null
+    Gravar-Reg $ChaveOtimizador 'SelecaoRede' $caminho 'String'
+}
+
+function Remover-TarefaRede {
+    Unregister-ScheduledTask -TaskPath $TarefaPasta -TaskName $TarefaRede -Confirm:$false -ErrorAction Stop
+    Apagar-Reg $ChaveOtimizador 'SelecaoRede'
+    Remover-CopiasSemUso
+}
+
+function Copiar-LogParaRede([string]$caminhoSelecao) {
+    if (-not $caminhoSelecao.StartsWith('\\')) { return }
+    try {
+        $pasta = Join-Path (Split-Path -Parent $caminhoSelecao) 'logs'
+        if (-not (Test-Path -LiteralPath $pasta)) { New-Item -ItemType Directory -Path $pasta -Force -ErrorAction Stop | Out-Null }
+        $destino = Join-Path $pasta ('{0}.log' -f $env:COMPUTERNAME)
+        Set-Content -LiteralPath $destino -Value $script:LinhasLog.ToArray() -Encoding UTF8 -ErrorAction Stop
+    } catch {
+        Write-Log ('   (não foi possível gravar o registro na pasta da rede: {0})' -f $_.Exception.Message)
+    }
+}
+
+# Modo -Silencioso: lê a seleção, aplica só o que falta e devolve o código de saída
+function Executar-SelecaoSilenciosa([string]$caminho, [bool]$mostrarResumo) {
+    $script:Silencioso = $true
+    $pastaLog = Join-Path $env:ProgramData 'Otimizador'
+    if (-not (Test-Path -LiteralPath $pastaLog)) { New-Item -ItemType Directory -Path $pastaLog -Force | Out-Null }
+    $script:LogArq = Join-Path $pastaLog 'selecao-rede.log'
+    # Mantém o registro local com tamanho limitado (últimas 3000 linhas)
+    if ((Test-Path -LiteralPath $script:LogArq) -and (Get-Item -LiteralPath $script:LogArq).Length -gt 1MB) {
+        $ultimas = @(Get-Content -LiteralPath $script:LogArq -Encoding UTF8 -Tail 3000)
+        Set-Content -LiteralPath $script:LogArq -Value $ultimas -Encoding UTF8
+    }
+    Write-Log '================ SELEÇÃO AUTOMÁTICA ================'
+    Write-Log ('Arquivo: {0}' -f $caminho)
+    Write-Log ('Computador: {0}   Conta: {1}' -f $env:COMPUTERNAME, [Security.Principal.WindowsIdentity]::GetCurrent().Name)
+
+    # 1. Lê o arquivo (logo após ligar, a rede pode demorar a responder)
+    $lista = $null
+    for ($tentativa = 1; $tentativa -le 5; $tentativa++) {
+        try { $lista = @(Ler-Selecao $caminho); break }
+        catch {
+            Write-Log ('   tentativa {0} de 5: não foi possível ler o arquivo ({1})' -f $tentativa, $_.Exception.Message)
+            if ($tentativa -lt 5) { Start-Sleep -Seconds 60 }
+        }
+    }
+    if ($null -eq $lista) {
+        Write-Log '[FALHOU] Arquivo de seleção inacessível. Nada foi alterado.'
+        return 1
+    }
+
+    # 2. Analisa só as abas que aparecem no arquivo e separa o que falta fazer
+    $chaves = @{}
+    foreach ($i in $lista) { $chaves[(Chave-Item $i.Tipo $i.Id $i.Acao)] = $true }
+    $abasArquivo = @($lista | ForEach-Object { [string]$_.Aba } | Select-Object -Unique)
+    $etapas = [ordered]@{
+        Ajustes = { Get-ItensAjustes }; Servicos = { Get-ItensServicos }; Tarefas = { Get-ItensTarefas }
+        Inicializacao = { Get-ItensInicio }; Apps = { Get-ItensApps }; Limpeza = { Get-ItensLimpeza }
+    }
+    $sel = [ordered]@{}
+    $total = 0; $emDia = 0; $adiadas = 0
+    foreach ($k in @($etapas.Keys)) {
+        if ($abasArquivo -notcontains $k) { continue }
+        $itens = @()
+        try { $itens = @(& $etapas[$k]) }
+        catch { Write-Log ('[FALHOU] Análise de {0}: {1}' -f $TitulosPadrao[$k], $_.Exception.Message); continue }
+        $escolhidos = @()
+        foreach ($it in $itens) {
+            if (-not $it) { continue }
+            if (-not $chaves.ContainsKey((Chave-Item $it.Tipo $it.Id $it.Acao))) { continue }
+            if ($it.Estado) { $emDia++; continue }
+            if ($it.Tipo -eq 'Limpeza' -and -not (Limpeza-Vencida $it.Id)) { $adiadas++; continue }
+            $escolhidos += $it
+        }
+        if ($escolhidos.Count -gt 0) { $sel[$k] = $escolhidos; $total += $escolhidos.Count }
+    }
+    # Os itens já otimizados têm outra ação (Reativar/Reverter) e por isso não casam com o arquivo
+    $casados = $total + $emDia + $adiadas
+    $foraDoModo = @($lista | Where-Object { @('Programas', 'Arquivos') -contains [string]$_.Aba }).Count
+    $emDia += [Math]::Max(0, $lista.Count - $casados - $foraDoModo)
+    if ($foraDoModo -gt 0) { Write-Log ('   {0} item(ns) de Programas/Arquivos ignorados: só podem ser aplicados pela janela.' -f $foraDoModo) }
+    Write-Log ('{0} item(ns) no arquivo: {1} a aplicar agora, {2} já em dia ou inexistentes neste PC, {3} limpeza(s) feita(s) há pouco (ficam para depois).' -f $lista.Count, $total, $emDia, $adiadas)
+
+    $res = @{ Ok = 0; Falhas = 0; Pulados = 0; Ganho = [int64]0 }
+    if ($total -gt 0) {
+        $script:Canal = [hashtable]::Synchronized(@{
+            Logs = New-Object 'System.Collections.Concurrent.ConcurrentQueue[string]'
+            Cancelar = $false; N = 0; Item = ''; Dica = ''; Pct = -1; InicioItem = (Get-Date); Status = ''; Resultado = $null
+        })
+        # Ponto de restauração só quando há algo além de limpeza
+        $criarPonto = (@($sel.Keys | Where-Object { $_ -ne 'Limpeza' }).Count -gt 0)
+        & $RotinaAplicar -Sel $sel -Ordem $OrdemAplicacao -CriarPonto $criarPonto -Titulos $TitulosPadrao -Definitivo $false | Out-Null
+        if ($script:Canal.Resultado) { $res = $script:Canal.Resultado }
+        foreach ($it in @($sel['Limpeza'])) { if ($it) { Marcar-LimpezaFeita $it.Id } }
+        if ($res.Ok -gt 0 -and $criarPonto) { Write-Log 'Reinicie o computador quando for conveniente para tudo ter efeito (o Otimizador nunca reinicia sozinho neste modo).' }
+    } else {
+        Write-Log 'Tudo em dia: nada a aplicar.'
+    }
+    Copiar-LogParaRede $caminho
+
+    if ($mostrarResumo) {
+        $texto = "Seleção aplicada neste computador.`r`n`r`n{0} item(ns) aplicado(s), {1} falha(s), {2} já estavam em dia.`r`nEspaço liberado: {3}`r`n`r`nRegistro: {4}" -f $res.Ok, $res.Falhas, $emDia, (Format-Tam $res.Ganho), $script:LogArq
+        if ($res.Ok -gt 0) { $texto += "`r`n`r`nReinicie o computador quando for conveniente." }
+        $icone = 'Information'
+        if ($res.Falhas -gt 0) { $icone = 'Warning' }
+        [System.Windows.Forms.MessageBox]::Show($texto, $TituloApp, 'OK', $icone) | Out-Null
+    }
+    if ($res.Falhas -gt 0) { return 2 }
+    return 0
 }
 
 # ---------- Cache de navegadores ----------
@@ -2065,23 +2262,113 @@ function Salvar-Selecao {
     }
     $json = ConvertTo-Json -InputObject @($lista.ToArray()) -Depth 3
     Set-Content -LiteralPath $dlg.FileName -Value $json -Encoding UTF8
-    Msg ("{0} item(ns) salvos em:`r`n{1}`r`n`r`nEm outro computador, abra o Otimizador e use ""Carregar seleção"" com este arquivo." -f $lista.Count, $dlg.FileName) | Out-Null
+    $texto = "{0} item(ns) salvos em:`r`n{1}`r`n`r`nEm outro computador: use ""Carregar seleção"", o atalho de dois cliques ou o botão ""Seguir pela rede""." -f $lista.Count, $dlg.FileName
+    if (-not $ModoExe) { Msg $texto | Out-Null; return }
+
+    # Atalho "Aplicar <nome>.cmd" + cópia do Otimizador.exe na mesma pasta (pendrive ou pasta da rede)
+    $pasta = Split-Path -Parent $dlg.FileName
+    $nome = [System.IO.Path]::GetFileName($dlg.FileName)
+    $nomeCmd = 'Aplicar {0}.cmd' -f [System.IO.Path]::GetFileNameWithoutExtension($nome)
+    $r = Msg ($texto + "`r`n`r`nCriar também nesta pasta um atalho para aplicar a seleção com dois cliques em outros PCs?`r`n`r`n- Otimizador.exe (cópia deste programa)`r`n- {0}" -f $nomeCmd) 'YesNo' 'Question'
+    if ($r -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+    if ($nome -match '[^\x20-\x7E]') {
+        Msg 'O atalho não foi criado: o nome do arquivo tem acentos ou caracteres especiais, que o .cmd não aceita. Salve com um nome simples, como loja.json.' 'OK' 'Warning' | Out-Null
+        return
+    }
+    try {
+        $exeDestino = Join-Path $pasta 'Otimizador.exe'
+        if ($ExeAtual -ne $exeDestino) { Copy-Item -LiteralPath $ExeAtual -Destination $exeDestino -Force -ErrorAction Stop }
+        $cmd = @(
+            '@echo off',
+            ('rem Gerado pelo Otimizador do Windows: aplica a selecao "{0}" neste computador.' -f $nome),
+            'rem Programas e arquivos grandes ficam de fora (precisam da janela). O PC nao e reiniciado.',
+            ('"%~dp0Otimizador.exe" -Selecao "%~dp0{0}" -Silencioso -Resumo' -f $nome)
+        )
+        [System.IO.File]::WriteAllText((Join-Path $pasta $nomeCmd), (($cmd -join "`r`n") + "`r`n"), [System.Text.Encoding]::ASCII)
+        Msg ("Atalho criado em:`r`n{0}`r`n`r`nNo outro computador, dê dois cliques em ""{1}"" e clique em Sim no UAC. O resultado aparece no final e fica em C:\ProgramData\Otimizador\selecao-rede.log." -f $pasta, $nomeCmd) | Out-Null
+    } catch {
+        Msg ('Não foi possível criar o atalho: {0}' -f $_.Exception.Message) 'OK' 'Error' | Out-Null
+    }
 }
 
-function Carregar-Selecao {
+# Botão "Seguir pela rede": este PC passa a aplicar sozinho uma seleção de uma pasta compartilhada
+function Configurar-Rede {
+    if (Test-TarefaRede) {
+        $caminho = [string](Ler-Reg $ChaveOtimizador 'SelecaoRede')
+        $ultima = 'ainda não rodou'
+        $info = Get-ScheduledTaskInfo -TaskPath $TarefaPasta -TaskName $TarefaRede -ErrorAction SilentlyContinue
+        if ($info -and $info.LastRunTime -and $info.LastRunTime.Year -gt 2000) {
+            $resultado = 'sem falhas'
+            if ($info.LastTaskResult -eq 1) { $resultado = 'arquivo inacessível' }
+            elseif ($info.LastTaskResult -eq 2) { $resultado = 'com falhas, veja o registro' }
+            elseif ($info.LastTaskResult -ne 0) { $resultado = 'código {0}' -f $info.LastTaskResult }
+            $ultima = '{0:dd/MM/yyyy HH:mm} ({1})' -f $info.LastRunTime, $resultado
+        }
+        $texto = ("Este computador já segue a seleção:`r`n{0}`r`n`r`nÚltima execução: {1}`r`nRegistro: C:\ProgramData\Otimizador\selecao-rede.log`r`n`r`nSim = aplicar agora`r`nNão = parar de seguir (remove a tarefa)`r`nCancelar = fechar" -f $caminho, $ultima)
+        $r = Msg $texto 'YesNoCancel' 'Information' 3
+        if ($r -eq [System.Windows.Forms.DialogResult]::Yes) {
+            Start-ScheduledTask -TaskPath $TarefaPasta -TaskName $TarefaRede -ErrorAction Stop
+            Msg 'Aplicação iniciada em segundo plano. Acompanhe em C:\ProgramData\Otimizador\selecao-rede.log.' | Out-Null
+        } elseif ($r -eq [System.Windows.Forms.DialogResult]::No) {
+            if ((Msg 'Parar de seguir a seleção da rede neste computador? O que já foi aplicado continua como está.' 'YesNo' 'Question' 2) -eq [System.Windows.Forms.DialogResult]::Yes) {
+                Remover-TarefaRede
+                Write-Log '[OK]     Este computador deixou de seguir a seleção da rede'
+                Msg 'Pronto: este computador não segue mais a seleção da rede.' | Out-Null
+            }
+        }
+        return
+    }
+
+    $explica = @(
+        'Este computador vai seguir sozinho uma seleção salva numa PASTA COMPARTILHADA da rede (ex.: \\ESCRITORIO\Otimizador\loja.json).',
+        '',
+        '- Quando: 5 minutos depois de entrar no Windows e todo dia às 6h (ou assim que ligar).',
+        '- O que faz: aplica só o que ainda falta; o que já está otimizado é pulado.',
+        '- Limpezas: no máximo a cada 7 dias (DISM e compactação a cada 30).',
+        '- Programas e arquivos grandes ficam de fora. O PC nunca é reiniciado.',
+        ('- Roda na conta {0}, que precisa conseguir abrir a pasta da rede.' -f [Security.Principal.WindowsIdentity]::GetCurrent().Name),
+        '- O resultado vai para a subpasta "logs" da pasta da rede (se ela permitir gravar).',
+        '',
+        'Para mudar o que todos os PCs fazem, basta trocar o arquivo .json na pasta.',
+        '',
+        'Escolher o arquivo agora?'
+    ) -join "`r`n"
+    if ((Msg $explica 'YesNo' 'Question') -ne [System.Windows.Forms.DialogResult]::Yes) { return }
     $dlg = New-Object System.Windows.Forms.OpenFileDialog
     $dlg.Filter = 'Seleção do Otimizador (*.json)|*.json'
-    $dlg.InitialDirectory = $PastaApp
+    $dlg.Title = 'Escolha a seleção na pasta da rede (ex.: \\ESCRITORIO\Otimizador\loja.json)'
     if ($dlg.ShowDialog($script:Form) -ne [System.Windows.Forms.DialogResult]::OK) { return }
-    $bruto = Get-Content -LiteralPath $dlg.FileName -Raw -Encoding UTF8 | ConvertFrom-Json
-    $itens = @($bruto | ForEach-Object { $_ })
+    $caminho = Resolver-CaminhoRede $dlg.FileName
+    if (-not $caminho.StartsWith('\\')) {
+        $aviso = "O arquivo escolhido não está numa pasta de rede:`r`n{0}`r`n`r`nAssim só este computador consegue lê-lo. Para vários PCs, compartilhe a pasta e escolha o arquivo pelo caminho de rede (\\NOME-DO-PC\pasta\arquivo.json).`r`n`r`nUsar este arquivo mesmo assim?" -f $caminho
+        if ((Msg $aviso 'YesNo' 'Warning' 2) -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+    }
+    try { $itens = @(Ler-Selecao $caminho) }
+    catch { Msg ('Não foi possível ler a seleção: {0}' -f $_.Exception.Message) 'OK' 'Error' | Out-Null; return }
+    if ($itens.Count -eq 0) { Msg 'O arquivo não tem nenhum item. Marque os itens, use "Salvar seleção" e tente de novo.' 'OK' 'Warning' | Out-Null; return }
+    Criar-TarefaRede $caminho
+    Write-Log ('[OK]     Este computador passa a seguir a seleção {0}' -f $caminho)
+    $r = Msg ("Pronto. Este computador segue a seleção ({0} itens):`r`n{1}`r`n`r`nAplicar agora também? (roda em segundo plano)" -f $itens.Count, $caminho) 'YesNo' 'Question'
+    if ($r -eq [System.Windows.Forms.DialogResult]::Yes) { Start-ScheduledTask -TaskPath $TarefaPasta -TaskName $TarefaRede -ErrorAction Stop }
+}
+
+function Carregar-Selecao([string]$caminho) {
+    if (-not $caminho) {
+        $dlg = New-Object System.Windows.Forms.OpenFileDialog
+        $dlg.Filter = 'Seleção do Otimizador (*.json)|*.json'
+        $dlg.InitialDirectory = $PastaApp
+        if ($dlg.ShowDialog($script:Form) -ne [System.Windows.Forms.DialogResult]::OK) { return }
+        $caminho = $dlg.FileName
+    }
+    try { $itens = @(Ler-Selecao $caminho) }
+    catch { Msg ('Não foi possível ler a seleção:{0}{1}{0}{0}{2}' -f [Environment]::NewLine, $caminho, $_.Exception.Message) 'OK' 'Error' | Out-Null; return }
     $chaves = @{}
-    foreach ($i in $itens) { $chaves['{0}|{1}|{2}' -f $i.Tipo, $i.Id, $i.Acao] = $true }
+    foreach ($i in $itens) { $chaves[(Chave-Item $i.Tipo $i.Id $i.Acao)] = $true }
     $achados = 0
     $script:Preenchendo = $true
     foreach ($k in @($script:Grades.Keys)) {
         foreach ($r in $script:Grades[$k].Rows) {
-            $marcar = $chaves.ContainsKey(('{0}|{1}|{2}' -f $r.Tag.Tipo, $r.Tag.Id, $r.Tag.Acao))
+            $marcar = $chaves.ContainsKey((Chave-Item $r.Tag.Tipo $r.Tag.Id $r.Tag.Acao))
             $r.Cells['Sel'].Value = $marcar
             if ($marcar) { $achados++ }
         }
@@ -2144,7 +2431,7 @@ function Aplicar-Selecionados {
     Write-Log '================ INÍCIO ================'
     Set-Status 'Preparando a execução em segundo plano...'
 
-    $ordem = @('Ajustes', 'Servicos', 'Tarefas', 'Inicializacao', 'Apps', 'Programas', 'Limpeza', 'Arquivos')
+    $ordem = $OrdemAplicacao
     try {
         $rs = Novo-Trabalhador
         $ps = [powershell]::Create()
@@ -2393,6 +2680,18 @@ function Atualizar-AcaoArquivos {
     }
 }
 
+# ---------- Modo -Silencioso: aplica a seleção sem janela ----------
+if ($Silencioso) {
+    if (-not $Selecao) {
+        [System.Windows.Forms.MessageBox]::Show('O modo -Silencioso precisa de -Selecao "arquivo.json".', $TituloApp, 'OK', 'Error') | Out-Null
+        exit 1
+    }
+    $codigo = 1
+    try { $codigo = [int](@(Executar-SelecaoSilenciosa ([System.IO.Path]::GetFullPath($Selecao)) $Resumo.IsPresent)[-1]) }
+    catch { Write-Log ('ERRO inesperado: {0}' -f $_.Exception.Message) }
+    exit $codigo
+}
+
 # ---------- Janela principal ----------
 
 try {
@@ -2588,7 +2887,7 @@ try {
 
     $direita = New-Object System.Windows.Forms.FlowLayoutPanel
     $direita.Dock = 'Right'
-    $direita.Width = 640
+    $direita.Width = 700
     $direita.FlowDirection = 'RightToLeft'
     $direita.WrapContents = $false
     $script:BtnAplicar = Novo-Botao 'Aplicar selecionados' { Aplicar-Selecionados }
@@ -2601,6 +2900,7 @@ try {
     $direita.Controls.Add((Novo-Botao 'Analisar novamente' { Analisar-Tudo }))
     $direita.Controls.Add((Novo-Botao 'Salvar seleção' { Salvar-Selecao }))
     $direita.Controls.Add((Novo-Botao 'Carregar seleção' { Carregar-Selecao }))
+    $direita.Controls.Add((Novo-Botao 'Seguir pela rede...' { Configurar-Rede }))
 
     $rodape.Controls.Add($direita)
     $rodape.Controls.Add($esquerda)
@@ -2634,6 +2934,7 @@ try {
         $script:Form.Activate()
         try { Analisar-Tudo }
         catch { Msg ('Erro ao analisar: {0}' -f $_.Exception.Message) 'OK' 'Error' | Out-Null; Set-Botoes $true }
+        if ($Selecao) { Carregar-Selecao ([System.IO.Path]::GetFullPath($Selecao)) }
     })
     [void]$Form.ShowDialog()
 } catch {
