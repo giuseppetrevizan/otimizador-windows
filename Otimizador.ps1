@@ -3350,7 +3350,9 @@ try {
         catch { Msg ('Erro ao analisar: {0}' -f $_.Exception.Message) 'OK' 'Error' | Out-Null; Set-Botoes $true }
         if ($Selecao) { Carregar-Selecao ([System.IO.Path]::GetFullPath($Selecao)) }
     })
-    [void]$Form.ShowDialog()
+    # Application.Run em vez de ShowDialog: o ShowDialog sem dono adota a janela
+    # ativa (a tela de abertura) como dona, e fechar a abertura fechava tudo.
+    [System.Windows.Forms.Application]::Run($Form)
 } catch {
     Fechar-Abertura
     [Otimizador.Janela]::ShowWindow([Otimizador.Janela]::GetConsoleWindow(), 5) | Out-Null
