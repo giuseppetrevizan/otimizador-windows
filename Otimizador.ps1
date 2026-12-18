@@ -3146,11 +3146,11 @@ function Atualizar-Progresso {
         $txt = 'Este item: {0}' -f (Format-Duracao $decorrido)
         if ($pct -ge 3 -and $pct -lt 100 -and $decorrido.TotalSeconds -ge 5) {
             $restante = [TimeSpan]::FromSeconds($decorrido.TotalSeconds * (100 - $pct) / $pct)
-            $txt += '   |   {0}%   |   faltam cerca de {1} (estimativa)' -f $pct, (Format-Duracao $restante)
+            $txt += '  |  {0}%  |  faltam cerca de {1} (estimativa)' -f $pct, (Format-Duracao $restante)
         } elseif ($pct -ge 0) {
-            $txt += '   |   {0}%' -f $pct
+            $txt += '  |  {0}%' -f $pct
         } elseif ($c.Dica) {
-            $txt += '   |   ' + $c.Dica
+            $txt += '  |  ' + $c.Dica
         }
         $script:LblTempoItem.Text = $txt
         $script:LblTempoGeral.Text = 'Total: {0}' -f (Format-Duracao ($agora - $t.Inicio))
@@ -3357,7 +3357,7 @@ try {
     # Painel de progresso (aparece durante a análise e ao aplicar)
     $script:PainelProg = New-Object System.Windows.Forms.Panel
     $PainelProg.Dock = 'Bottom'
-    $PainelProg.Height = 84
+    $PainelProg.Height = 100
     $PainelProg.Padding = New-Object System.Windows.Forms.Padding(10, 6, 10, 4)
     $PainelProg.BackColor = [System.Drawing.Color]::FromArgb(245, 248, 252)
     $PainelProg.Visible = $false
@@ -3365,12 +3365,14 @@ try {
     $tl.Dock = 'Fill'
     $tl.ColumnCount = 3
     $tl.RowCount = 3
-    [void]$tl.ColumnStyles.Add((New-Object System.Windows.Forms.ColumnStyle('Percent', 100)))
-    [void]$tl.ColumnStyles.Add((New-Object System.Windows.Forms.ColumnStyle('Absolute', 440)))
+    # Barras com 40% da largura e textos com 60%: em telas menores o texto
+    # do item quebra em duas linhas em vez de ser cortado com "..."
+    [void]$tl.ColumnStyles.Add((New-Object System.Windows.Forms.ColumnStyle('Percent', 40)))
+    [void]$tl.ColumnStyles.Add((New-Object System.Windows.Forms.ColumnStyle('Percent', 60)))
     [void]$tl.ColumnStyles.Add((New-Object System.Windows.Forms.ColumnStyle('Absolute', 120)))
     [void]$tl.RowStyles.Add((New-Object System.Windows.Forms.RowStyle('Absolute', 24)))
     [void]$tl.RowStyles.Add((New-Object System.Windows.Forms.RowStyle('Absolute', 24)))
-    [void]$tl.RowStyles.Add((New-Object System.Windows.Forms.RowStyle('Absolute', 24)))
+    [void]$tl.RowStyles.Add((New-Object System.Windows.Forms.RowStyle('Absolute', 38)))
     $script:LblProg = New-Object System.Windows.Forms.Label
     $LblProg.Dock = 'Fill'
     $LblProg.AutoEllipsis = $true
@@ -3384,12 +3386,13 @@ try {
     $LblTempoGeral.TextAlign = 'MiddleLeft'
     $script:BarraItem = New-Object System.Windows.Forms.ProgressBar
     $BarraItem.Dock = 'Fill'
-    $BarraItem.Margin = New-Object System.Windows.Forms.Padding(3, 5, 8, 5)
+    $BarraItem.Margin = New-Object System.Windows.Forms.Padding(3, 5, 8, 19)
     $BarraItem.MarqueeAnimationSpeed = 30
     $script:LblTempoItem = New-Object System.Windows.Forms.Label
     $LblTempoItem.Dock = 'Fill'
     $LblTempoItem.AutoEllipsis = $true
-    $LblTempoItem.TextAlign = 'MiddleLeft'
+    $LblTempoItem.TextAlign = 'TopLeft'
+    $LblTempoItem.Padding = New-Object System.Windows.Forms.Padding(0, 4, 0, 0)
     $script:BtnCancelar = New-Object System.Windows.Forms.Button
     $BtnCancelar.Text = 'Cancelar'
     $BtnCancelar.Dock = 'Fill'
@@ -3496,6 +3499,22 @@ try {
         catch { Msg ('Erro ao analisar: {0}' -f $_.Exception.Message) 'OK' 'Error' | Out-Null; Set-Botoes $true }
         if ($Selecao) { Carregar-Selecao ([System.IO.Path]::GetFullPath($Selecao)) }
     })
+    # Tamanho conforme a tela: usa a área útil (sem a barra de tarefas) do
+    # monitor onde o programa foi aberto. Se 1240x780 não couber, abre maximizada.
+    $area = [System.Windows.Forms.Screen]::FromPoint([System.Windows.Forms.Cursor]::Position).WorkingArea
+    $Form.MinimumSize = New-Object System.Drawing.Size([Math]::Min(980, $area.Width), [Math]::Min(600, $area.Height))
+    if ($area.Width -lt ($Form.Width + 40) -or $area.Height -lt ($Form.Height + 40)) {
+        $Form.StartPosition = 'Manual'
+        $Form.Location = $area.Location
+        $Form.Size = $area.Size
+        $Form.WindowState = 'Maximized'
+    } else {
+        $Form.StartPosition = 'Manual'
+        $Form.Location = New-Object System.Drawing.Point(
+            ($area.X + [int](($area.Width - $Form.Width) / 2)),
+            ($area.Y + [int](($area.Height - $Form.Height) / 2)))
+    }
+
     # Application.Run em vez de ShowDialog: o ShowDialog sem dono adota a janela
     # ativa (a tela de abertura) como dona, e fechar a abertura fechava tudo.
     [System.Windows.Forms.Application]::Run($Form)
