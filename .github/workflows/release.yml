@@ -39,11 +39,14 @@ jobs:
         shell: powershell
         run: |
           # "v0.1.0-beta" -> "0.1.0.0" (formato de versao do Windows)
+          # -noConsole: abre sem a janela preta (a tela de abertura aparece no lugar).
+          # -noOutput/-noError: sem console, qualquer saida viraria caixa de mensagem;
+          # o Otimizador registra tudo no proprio log.
           $partes = @((($env:TAG.TrimStart('v')) -split '-')[0] -split '\.')
           while ($partes.Count -lt 4) { $partes += '0' }
           $versao = ($partes[0..3]) -join '.'
           Invoke-ps2exe -inputFile 'Otimizador.ps1' -outputFile 'Otimizador.exe' `
-            -x64 -STA -requireAdmin `
+            -x64 -STA -requireAdmin -noConsole -noOutput -noError `
             -title 'Otimizador do Windows' `
             -description 'Otimizador do Windows' `
             -product 'otimizador-windows' `
