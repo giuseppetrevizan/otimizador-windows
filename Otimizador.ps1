@@ -419,11 +419,15 @@ function Valor($caminho, $nome, $otimizado, $padrao, $tipo = 'DWord') {
     # $padrao = $null -> ao reverter, o valor é apagado (volta ao padrão do Windows)
     [pscustomobject]@{ P = $caminho; N = $nome; V = $otimizado; D = $padrao; T = $tipo }
 }
-function Ajuste($id, $nome, $desc, $nivel, $valores, $tipo = 'Reg', [int]$minBuild = 0) {
+function Ajuste($id, $nome, $desc, $nivel, $valores, $tipo = 'Reg', [int]$minBuild = 0, [string]$manual = '', $alternativa = $null) {
     # Tipo: Reg (valores do registro) | Energia (plano de energia) | Agendamento (tarefa de limpeza)
     #       | MenuClassico (chave que precisa ser criada/apagada inteira)
     # minBuild: só aparece a partir desta versão do Windows (22000 = Windows 11)
-    [pscustomobject]@{ Id = $id; Nome = $nome; Desc = $desc; Nivel = $nivel; Itens = @($valores); Tipo = $tipo; MinBuild = $minBuild }
+    # manual: como fazer à mão, se o Windows bloquear a gravação por programas
+    #         (proteção UCPD do Windows 11 24H2 em diante)
+    # alternativa: Valor que, se já estiver assim, também conta como aplicado
+    #              (ex.: o usuário desligou pelas Configurações)
+    [pscustomobject]@{ Id = $id; Nome = $nome; Desc = $desc; Nivel = $nivel; Itens = @($valores); Tipo = $tipo; MinBuild = $minBuild; Manual = $manual; Alternativa = $alternativa }
 }
 $CDM = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager'
 $CatalogoAjustes = @(
@@ -460,7 +464,9 @@ $CatalogoAjustes = @(
         (Valor 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\System' 'PublishUserActivities' 0 $null),
         (Valor 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\System' 'UploadUserActivities' 0 $null))),
     (Ajuste 'Widgets' 'Widgets (notícias e clima)' 'Desliga o painel de Widgets da barra de tarefas, que fica carregando notícias.' 'Recomendado' @(
-        (Valor 'HKLM:\SOFTWARE\Policies\Microsoft\Dsh' 'AllowNewsAndInterests' 0 $null))),
+        (Valor 'HKLM:\SOFTWARE\Policies\Microsoft\Dsh' 'AllowNewsAndInterests' 0 $null)) 'Reg' 0 `
+        'Configurações > Personalização > Barra de tarefas > desligue "Widgets" (ou remova o app Widgets na aba Apps pré-instalados)' `
+        (Valor 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced' 'TaskbarDa' 0 $null)),
     (Ajuste 'BingIniciar' 'Pesquisa na web pelo Iniciar' 'A pesquisa do Iniciar passa a buscar só no computador, sem resultados do Bing.' 'Recomendado' @(
         (Valor 'HKCU:\Software\Policies\Microsoft\Windows\Explorer' 'DisableSearchBoxSuggestions' 1 $null),
         (Valor 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Search' 'BingSearchEnabled' 0 $null))),
@@ -811,6 +817,9 @@ function Resumir-Erro([string]$m) {
         '0x80073CFA' { return 'erro 0x80073CFA: o Windows não permite remover este app' }
         '0x80070005' { return 'erro 0x80070005: acesso negado' }
     }
+    if ($m -match 'operação não autorizada|unauthorized operation') {
+        return 'o Windows protege esta configuração contra alterações por programas (proteção do Windows 11); faça pelas Configurações'
+    }
     if ($m.Length -gt 220) { $m = $m.Substring(0, 220) + '...' }
     return $m
 }
@@ -1117,6 +1126,8 @@ function Executar-SelecaoSilenciosa([string]$caminho, [bool]$mostrarResumo) {
 
     if ($mostrarResumo) {
         $texto = "Seleção aplicada neste computador.`r`n`r`n{0} item(ns) aplicado(s), {1} falha(s), {2} já estavam em dia.`r`nEspaço liberado: {3}`r`n`r`nRegistro: {4}" -f $res.Ok, $res.Falhas, $emDia, (Format-Tam $res.Ganho), $script:LogArq
+        $manuais = @($res.Manuais | Where-Object { $_ })
+        if ($manuais.Count -gt 0) { $texto += "`r`n`r`nO Windows não deixa programas mudarem estes itens. Faça à mão:`r`n- " + ($manuais -join "`r`n- ") }
         if ($res.Ok -gt 0) { $texto += "`r`n`r`nReinicie o computador quando for conveniente." }
         $icone = 'Information'
         if ($res.Falhas -gt 0) { $icone = 'Warning' }
@@ -1725,6 +1736,10 @@ function Get-ItensAjustes {
                 foreach ($v in $a.Itens) {
                     if (-not (Igual-Valor (Ler-Reg $v.P $v.N) $v.V)) { $aplicado = $false; break }
                 }
+                if (-not $aplicado -and $a.Alternativa -and (Igual-Valor (Ler-Reg $a.Alternativa.P $a.Alternativa.N) $a.Alternativa.V)) {
+                    $aplicado = $true
+                    $desc = $desc + ' Já está desligado pelas Configurações do Windows.'
+                }
             }
         }
         if ($aplicado) { $info = 'Aplicado'; $acao = 'Reverter' } else { $info = 'Padrão do Windows'; $acao = 'Aplicar' }
@@ -1960,9 +1975,19 @@ function Executar-Item($it) {
                 }
                 default {
                     foreach ($v in $a.Itens) {
-                        if ($aplicar)           { Gravar-Reg $v.P $v.N $v.V $v.T }
-                        elseif ($null -eq $v.D) { Apagar-Reg $v.P $v.N }
-                        else                    { Gravar-Reg $v.P $v.N $v.D $v.T }
+                        try {
+                            if ($aplicar)           { Gravar-Reg $v.P $v.N $v.V $v.T }
+                            elseif ($null -eq $v.D) { Apagar-Reg $v.P $v.N }
+                            else                    { Gravar-Reg $v.P $v.N $v.D $v.T }
+                        } catch {
+                            # O Windows 11 (driver UCPD) bloqueia alguns valores para qualquer
+                            # programa, mesmo como administrador: vira instrução para fazer à mão
+                            $ex = $_.Exception
+                            $negado = ($ex -is [System.UnauthorizedAccessException]) -or ($ex.InnerException -is [System.UnauthorizedAccessException]) -or
+                                      ($ex.Message -match 'não autorizada|unauthorized operation')
+                            if ($negado -and $aplicar -and $a.Manual) { throw ('MANUAL|' + $a.Manual) }
+                            throw
+                        }
                     }
                 }
             }
@@ -3054,7 +3079,7 @@ function Novo-Trabalhador {
 # Roda dentro do trabalhador. Resultado vai em $Canal.Resultado.
 $RotinaAplicar = {
     param($Sel, $Ordem, [bool]$CriarPonto, $Titulos, [bool]$Definitivo)
-    $res = @{ Ok = 0; Falhas = 0; Pulados = 0; Ganho = [int64]0; Interrompido = $false }
+    $res = @{ Ok = 0; Falhas = 0; Pulados = 0; Ganho = [int64]0; Interrompido = $false; Manuais = @() }
     try {
         $livreAntes = Get-Livre
         if ($CriarPonto) {
@@ -3089,14 +3114,23 @@ $RotinaAplicar = {
                     if ($ganho -gt 1MB) { $extra = ' - {0} liberados' -f (Format-Tam $ganho) }
                     Write-Log ('[OK]     {0} / {1}: {2}{3}' -f $Titulos[$k], $it.Acao, $it.Nome, $extra)
                 } catch {
-                    $res.Falhas++
-                    Write-Log ('[FALHOU] {0} / {1}: {2} - {3}' -f $Titulos[$k], $it.Acao, $it.Nome, (Resumir-Erro $_.Exception.Message))
+                    $msgErro = [string]$_.Exception.Message
+                    if ($msgErro.StartsWith('MANUAL|')) {
+                        $comoFazer = $msgErro.Substring(7)
+                        $res.Manuais += ('{0}: {1}' -f $it.Nome, $comoFazer)
+                        Write-Log ('[MANUAL] {0} / {1}: {2} - o Windows não deixa programas mudarem isso. Faça à mão: {3}' -f $Titulos[$k], $it.Acao, $it.Nome, $comoFazer)
+                    } else {
+                        $res.Falhas++
+                        Write-Log ('[FALHOU] {0} / {1}: {2} - {3}' -f $Titulos[$k], $it.Acao, $it.Nome, (Resumir-Erro $msgErro))
+                    }
                 }
             }
         }
         if ($res.Pulados -gt 0) { Write-Log ('Cancelado pelo usuário: {0} item(ns) não foram aplicados.' -f $res.Pulados) }
         $res.Ganho = (Get-Livre) - $livreAntes
-        Write-Log ('================ FIM: {0} ok, {1} falha(s), {2} liberados ================' -f $res.Ok, $res.Falhas, (Format-Tam $res.Ganho))
+        $txtManuais = ''
+        if ($res.Manuais.Count -gt 0) { $txtManuais = ', {0} para fazer à mão' -f $res.Manuais.Count }
+        Write-Log ('================ FIM: {0} ok, {1} falha(s){2}, {3} liberados ================' -f $res.Ok, $res.Falhas, $txtManuais, (Format-Tam $res.Ganho))
         Write-Log ('Registro salvo em: {0}' -f $LogArq)
     } catch {
         $res.Interrompido = $true
@@ -3190,6 +3224,10 @@ function Concluir-Trabalho {
 
     $fim = "Concluído.`r`n`r`n{0} item(ns) aplicado(s), {1} falha(s).`r`nEspaço liberado: {2}`r`nTempo total: {3}" -f $res.Ok, $res.Falhas, (Format-Tam $res.Ganho), (Format-Duracao ((Get-Date) - $t.Inicio))
     if ($res.Pulados -gt 0) { $fim += "`r`n`r`nCancelado: {0} item(ns) não foram aplicados e continuam marcados para depois." -f $res.Pulados }
+    $manuais = @($res.Manuais | Where-Object { $_ })
+    if ($manuais.Count -gt 0) {
+        $fim += "`r`n`r`nO Windows não deixa programas mudarem estes itens. Faça à mão:`r`n- " + ($manuais -join "`r`n- ")
+    }
     if ($t.TemArquivos -and -not $t.Definitivo) { $fim += "`r`n`r`nOs arquivos grandes foram para a Lixeira: o espaço só é liberado quando você esvaziar a Lixeira." }
     $fim += "`r`n`r`nReinicie o computador para tudo ter efeito. Reiniciar agora?"
     if ((Msg $fim 'YesNo' 'Information') -eq [System.Windows.Forms.DialogResult]::Yes) {
