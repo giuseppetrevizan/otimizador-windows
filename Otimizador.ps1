@@ -46,13 +46,19 @@ Add-Type -AssemblyName Microsoft.VisualBasic
 $script:Abertura = $null
 $script:LblAbertura = $null
 
-# Versão do Otimizador.exe ("0.5.5"); vazia na versão em script
+# Versão do Otimizador.exe ("0.5.5"); vazia na versão em script.
+# Ícone: o embutido no Otimizador.exe ou, no .ps1, o assets\otimizador.ico.
 $script:VersaoApp = ''
+$script:IconeApp = $null
 try {
     $exeVersao = [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
     if ([System.IO.Path]::GetFileNameWithoutExtension($exeVersao) -notmatch '^(powershell|pwsh)$') {
         $v = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($exeVersao).FileVersion
         if ($v) { $script:VersaoApp = $v -replace '\.0$', '' }
+        $script:IconeApp = [System.Drawing.Icon]::ExtractAssociatedIcon($exeVersao)
+    } elseif ($PSScriptRoot) {
+        $arqIcone = Join-Path $PSScriptRoot 'assets\otimizador.ico'
+        if (Test-Path -LiteralPath $arqIcone) { $script:IconeApp = New-Object System.Drawing.Icon($arqIcone) }
     }
 } catch { }
 
@@ -61,6 +67,7 @@ function Mostrar-Abertura {
     if ($script:VersaoApp) { $versao = 'versão ' + $script:VersaoApp }
     $f = New-Object System.Windows.Forms.Form
     $f.Text = 'Otimizador do Windows'
+    if ($script:IconeApp) { $f.Icon = $script:IconeApp }
     $f.FormBorderStyle = 'None'
     $f.StartPosition = 'CenterScreen'
     $f.Size = New-Object System.Drawing.Size(500, 250)
@@ -2845,6 +2852,7 @@ function Escolher-Opcao([string]$texto, [string[]]$botoes, [int]$padrao = 0, $ic
     $f.FormBorderStyle = 'FixedDialog'
     $f.MaximizeBox = $false
     $f.MinimizeBox = $false
+    $f.ShowIcon = $false
     $f.ShowInTaskbar = $false
     $f.StartPosition = 'CenterParent'
     $f.Font = New-Object System.Drawing.Font('Segoe UI', 9.5)
@@ -3274,6 +3282,7 @@ try {
     $script:Form = New-Object System.Windows.Forms.Form
     $Form.Text = $TituloApp
     if ($script:VersaoApp) { $Form.Text = '{0} {1}' -f $TituloApp, $script:VersaoApp }
+    if ($script:IconeApp) { $Form.Icon = $script:IconeApp }
     $Form.Size = New-Object System.Drawing.Size(1240, 780)
     $Form.MinimumSize = New-Object System.Drawing.Size(980, 600)
     $Form.StartPosition = 'CenterScreen'
