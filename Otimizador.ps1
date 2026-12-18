@@ -1156,6 +1156,45 @@ function Get-PastasCacheNavegador {
     return $pastas
 }
 
+# Navegadores cujo cache o Otimizador limpa (nome do processo -> nome amigável)
+$NavegadoresConhecidos = [ordered]@{ chrome = 'Google Chrome'; msedge = 'Microsoft Edge'; firefox = 'Mozilla Firefox'; brave = 'Brave' }
+
+# Processos dos navegadores na sessão de quem está usando o PC (o cache limpo é o desta conta)
+function Get-NavegadoresAbertos {
+    $sessao = [System.Diagnostics.Process]::GetCurrentProcess().SessionId
+    return @(Get-Process -Name @($NavegadoresConhecidos.Keys) -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $sessao })
+}
+
+# "Google Chrome", "Microsoft Edge (em segundo plano)"...
+function Get-DescricaoNavegadores($processos) {
+    $nomes = @()
+    foreach ($g in @($processos | Group-Object -Property ProcessName)) {
+        $nome = $NavegadoresConhecidos[$g.Name.ToLower()]
+        if (-not $nome) { $nome = $g.Name }
+        $comJanela = @($g.Group | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero }).Count -gt 0
+        if (-not $comJanela) { $nome += ' (em segundo plano)' }
+        $nomes += $nome
+    }
+    return $nomes
+}
+
+# Fecha as janelas como se o usuário clicasse no X (o navegador salva a sessão);
+# o que sobrar depois de 15 s, e os processos em segundo plano, são encerrados.
+function Fechar-Navegadores {
+    $limite = (Get-Date).AddSeconds(15)
+    while ((Get-Date) -lt $limite) {
+        $comJanela = @(Get-NavegadoresAbertos | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero })
+        if ($comJanela.Count -eq 0) { break }
+        foreach ($p in $comJanela) { try { [void]$p.CloseMainWindow() } catch { } }
+        for ($i = 0; $i -lt 10; $i++) { Start-Sleep -Milliseconds 100; [System.Windows.Forms.Application]::DoEvents() }
+    }
+    foreach ($p in @(Get-NavegadoresAbertos)) { try { $p.Kill() } catch { } }
+    for ($i = 0; $i -lt 30 -and @(Get-NavegadoresAbertos).Count -gt 0; $i++) {
+        Start-Sleep -Milliseconds 100; [System.Windows.Forms.Application]::DoEvents()
+    }
+    return (@(Get-NavegadoresAbertos).Count -eq 0)
+}
+
 # ============================================================
 #  VISÃO GERAL (diagnóstico de hardware, segurança e atualizações)
 # ============================================================
@@ -1705,7 +1744,7 @@ function Get-ItensLimpeza {
     }
     $nav = [int64]0
     foreach ($p in @(Get-PastasCacheNavegador)) { $nav += Get-TamPasta $p }
-    $itens += Novo-ItemLimpeza 'Navegadores' 'Cache dos navegadores' 'Cache do Chrome, Edge, Brave e Firefox. Senhas, histórico e logins NÃO são apagados. Feche o navegador antes para limpar tudo.' $nav 'Limpar' 'Opcional' $false
+    $itens += Novo-ItemLimpeza 'Navegadores' 'Cache dos navegadores' 'Cache do Chrome, Edge, Brave e Firefox. Senhas, histórico e logins NÃO são apagados. Se algum estiver aberto, o Otimizador pergunta se deve fechá-lo.' $nav 'Limpar' 'Opcional' $false
     $itens += Novo-ItemLimpeza 'Lixeira' 'Lixeira' 'Apaga de vez o que está na lixeira.' (Get-TamPasta (Join-Path $env:SystemDrive '$Recycle.Bin')) 'Esvaziar' 'Opcional' $false 1MB
     if ($itens[-1].Estado) { $itens[-1].Estado = 'Já vazia' }
 
@@ -1845,8 +1884,9 @@ function Executar-Limpeza($id) {
             foreach ($p in @(Get-PastasSobrasUpgrade)) { Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction SilentlyContinue }
         }
         'Navegadores' {
-            if (Get-Process -Name chrome, msedge, firefox, brave -ErrorAction SilentlyContinue) {
-                Write-Log '   aviso: há navegador aberto; arquivos em uso são pulados (feche o navegador para limpar tudo)'
+            $abertos = @(Get-NavegadoresAbertos)
+            if ($abertos.Count -gt 0) {
+                Write-Log ('   aviso: navegador aberto ({0}); arquivos em uso são pulados' -f ((Get-DescricaoNavegadores $abertos) -join ', '))
             }
             foreach ($p in @(Get-PastasCacheNavegador)) { Limpar-Conteudo $p }
         }
@@ -2766,6 +2806,107 @@ function Carregar-Selecao([string]$caminho) {
     Msg $texto | Out-Null
 }
 
+# Caixa de mensagem com botões de texto livre. Devolve o índice do botão
+# clicado, ou -1 se a janela for fechada pelo X.
+function Escolher-Opcao([string]$texto, [string[]]$botoes, [int]$padrao = 0, $icone = [System.Drawing.SystemIcons]::Question) {
+    $f = New-Object System.Windows.Forms.Form
+    $f.Text = $TituloApp
+    $f.FormBorderStyle = 'FixedDialog'
+    $f.MaximizeBox = $false
+    $f.MinimizeBox = $false
+    $f.ShowInTaskbar = $false
+    $f.StartPosition = 'CenterParent'
+    $f.Font = New-Object System.Drawing.Font('Segoe UI', 9.5)
+    $f.BackColor = [System.Drawing.Color]::White
+    $f.Tag = -1
+
+    $img = New-Object System.Windows.Forms.PictureBox
+    $img.Image = $icone.ToBitmap()
+    $img.SizeMode = 'AutoSize'
+    $img.Location = New-Object System.Drawing.Point(20, 22)
+
+    $lbl = New-Object System.Windows.Forms.Label
+    $lbl.Text = $texto
+    $lbl.AutoSize = $true
+    $lbl.MaximumSize = New-Object System.Drawing.Size(470, 0)
+    $lbl.Location = New-Object System.Drawing.Point(68, 22)
+
+    $rodape = New-Object System.Windows.Forms.FlowLayoutPanel
+    $rodape.Dock = 'Bottom'
+    $rodape.FlowDirection = 'RightToLeft'
+    $rodape.Height = 54
+    $rodape.Padding = New-Object System.Windows.Forms.Padding(10, 10, 10, 10)
+    $rodape.BackColor = [System.Drawing.Color]::FromArgb(240, 240, 240)
+    for ($i = $botoes.Count - 1; $i -ge 0; $i--) {
+        $b = New-Object System.Windows.Forms.Button
+        $b.Text = $botoes[$i]
+        $b.AutoSize = $true
+        $b.MinimumSize = New-Object System.Drawing.Size(120, 32)
+        $b.Padding = New-Object System.Windows.Forms.Padding(6, 0, 6, 0)
+        $b.Tag = $i
+        $b.Add_Click({ param($s, $e) $s.FindForm().Tag = [int]$s.Tag; $s.FindForm().Close() })
+        $rodape.Controls.Add($b)
+        if ($i -eq $padrao) { $f.AcceptButton = $b }
+    }
+
+    $f.Controls.AddRange(@($img, $lbl, $rodape))
+    $altura = [Math]::Max($lbl.PreferredSize.Height, 32) + 22 + 24 + $rodape.Height
+    $f.ClientSize = New-Object System.Drawing.Size(560, $altura)
+    if ($f.AcceptButton) { $f.Add_Shown({ param($s, $e) $s.AcceptButton.Focus() }) }
+    if ($script:Form) { [void]$f.ShowDialog($script:Form) } else { [void]$f.ShowDialog() }
+    $r = [int]$f.Tag
+    $f.Dispose()
+    return $r
+}
+
+# Antes de limpar o cache: se houver navegador aberto, o usuário escolhe
+# fechar ele mesmo, deixar o Otimizador fechar ou limpar assim mesmo.
+# Devolve $false se a aplicação inteira deve ser cancelada.
+function Resolver-NavegadoresAbertos {
+    $script:NotaNavegadores = $null
+    $botoes = @('Fechar para mim', 'Vou fechar eu mesmo', 'Limpar assim mesmo')
+    $primeira = $true
+    while ($true) {
+        $abertos = @(Get-NavegadoresAbertos)
+        if ($abertos.Count -eq 0) {
+            if (-not $primeira) { $script:NotaNavegadores = 'Navegadores fechados pelo usuário antes da limpeza do cache.' }
+            return $true
+        }
+        $lista = (@(Get-DescricaoNavegadores $abertos) | ForEach-Object { '    - ' + $_ }) -join [Environment]::NewLine
+        $nl = [Environment]::NewLine
+        if ($primeira) {
+            $texto = 'Para limpar o cache, o navegador precisa estar fechado. Estes estão abertos agora:' + $nl + $nl + $lista + $nl + $nl +
+                'Salve o que estiver fazendo (formulários, downloads) antes. Depois, as abas costumam voltar com Ctrl+Shift+T.' + $nl + $nl +
+                '- Fechar para mim: o Otimizador fecha os navegadores agora.' + $nl +
+                '- Vou fechar eu mesmo: feche e depois clique em "Já fechei".' + $nl +
+                '- Limpar assim mesmo: limpa só o que não estiver em uso.' + $nl + $nl +
+                'Fechar esta janela cancela a aplicação.'
+            $escolha = Escolher-Opcao $texto $botoes 1 ([System.Drawing.SystemIcons]::Warning)
+        } else {
+            $texto = 'Feche estes navegadores e depois clique em "Já fechei":' + $nl + $nl + $lista + $nl + $nl +
+                'Navegadores "em segundo plano" continuam rodando mesmo sem janela. Feche pelo ícone perto do relógio ou deixe o Otimizador fechar.' + $nl + $nl +
+                'Fechar esta janela cancela a aplicação.'
+            $escolha = Escolher-Opcao $texto @('Já fechei', 'Fechar para mim', 'Limpar assim mesmo') 0 ([System.Drawing.SystemIcons]::Warning)
+            # mesmos significados da primeira pergunta
+            $escolha = @{ 0 = 1; 1 = 0; 2 = 2; -1 = -1 }[$escolha]
+        }
+        $primeira = $false
+        switch ($escolha) {
+            0 {
+                Set-Status 'Fechando os navegadores...'
+                $nomes = (@(Get-DescricaoNavegadores $abertos)) -join ', '
+                if (Fechar-Navegadores) { $script:NotaNavegadores = ('Navegadores fechados pelo Otimizador: {0}.' -f $nomes) }
+                else { $script:NotaNavegadores = 'Alguns navegadores não fecharam; os arquivos em uso serão pulados.' }
+                Set-Status ''
+                return $true
+            }
+            1 { continue }
+            2 { $script:NotaNavegadores = 'Navegador aberto: limpeza do cache feita assim mesmo (arquivos em uso pulados).'; return $true }
+            default { return $false }
+        }
+    }
+}
+
 function Aplicar-Selecionados {
     $sel = [ordered]@{}
     $total = 0
@@ -2810,11 +2951,16 @@ function Aplicar-Selecionados {
     if ($definitivo) { $padrao = 2 }
     if ((Msg ($linhas -join [Environment]::NewLine) 'YesNo' $icone $padrao) -ne [System.Windows.Forms.DialogResult]::Yes) { return }
 
+    $limparNavegadores = @($sel.Values | ForEach-Object { $_ } | Where-Object { $_.Tipo -eq 'Limpeza' -and $_.Id -eq 'Navegadores' }).Count -gt 0
+    $script:NotaNavegadores = $null
+    if ($limparNavegadores -and -not (Resolver-NavegadoresAbertos)) { Set-Status 'Aplicação cancelada.'; return }
+
     $script:LogArq = Join-Path $PastaApp ('otimizador-{0:yyyyMMdd-HHmmss}.log' -f (Get-Date))
     $script:Provisionados = $null
     Set-Botoes $false
     $script:Tabs.SelectedTab = $script:AbaLog
     Write-Log '================ INÍCIO ================'
+    if ($script:NotaNavegadores) { Write-Log ('[INFO]   {0}' -f $script:NotaNavegadores) }
     Set-Status 'Preparando a execução em segundo plano...'
 
     $ordem = $OrdemAplicacao
