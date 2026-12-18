@@ -31,7 +31,7 @@ Programa com janela para **Windows 10/11**. Ele faz um diagnóstico completo do 
 
 1. Use o **`Otimizador.exe`** ou, na versão em script, deixe **`Otimizador.cmd`** e **`Otimizador.ps1`** na **mesma pasta**.
 2. Dê **dois cliques** em **`Otimizador.exe`** (ou **`Otimizador.cmd`**) e clique em **Sim** no UAC.
-3. Espere a análise terminar (de 30 segundos a alguns minutos). Uma barra de progresso mostra a etapa atual.
+3. Aparece a tela de abertura do Otimizador e, logo depois, a janela principal. Espere a análise terminar (de 30 segundos a alguns minutos). Uma barra de progresso mostra a etapa atual.
 4. Leia a **Visão geral**: o resumo no topo mostra o que é urgente.
 5. Escolha um **perfil** no rodapé ou marque os itens à mão em cada aba. Clicar em qualquer parte da linha (ou apertar **Espaço**) marca ou desmarca. Use o campo **Buscar**, acima das abas, para achar um item pelo nome ou pela descrição em todas as abas (acentos não importam; **Esc** limpa).
 6. Clique em **Aplicar selecionados**, confira o resumo e confirme.
