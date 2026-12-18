@@ -169,6 +169,9 @@ Algumas etapas demoram: a análise inicial (principalmente "Arquivos grandes"), 
 **Um item deu `[FALHOU]`**
 Alguns itens são protegidos pelo próprio Windows e não aceitam alteração. Os outros itens continuam sendo aplicados normalmente. O motivo aparece na aba Registro.
 
+**Widgets aparece como `[MANUAL]`**
+A partir do Windows 11 24H2, uma proteção do próprio Windows (o driver UCPD) impede qualquer programa, mesmo rodando como administrador, de desligar os Widgets pelo registro. O Otimizador não tenta burlar essa proteção: no final, ele mostra como fazer à mão (**Configurações → Personalização → Barra de tarefas → Widgets**). Outra opção é remover o app **Widgets** na aba Apps pré-instalados. Depois disso, o item aparece como já aplicado.
+
 **Desativei algo e senti falta**
 Abra o Otimizador de novo. O item aparece como **Já otimizado**, no fim da lista da aba: marque, confirme que quer desfazer e aplique.
 
