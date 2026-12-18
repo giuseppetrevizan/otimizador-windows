@@ -47,6 +47,7 @@ jobs:
           $versao = ($partes[0..3]) -join '.'
           Invoke-ps2exe -inputFile 'Otimizador.ps1' -outputFile 'Otimizador.exe' `
             -x64 -STA -requireAdmin -noConsole -noOutput -noError `
+            -iconFile 'assets\otimizador.ico' `
             -title 'Otimizador do Windows' `
             -description 'Otimizador do Windows' `
             -product 'otimizador-windows' `
@@ -92,7 +93,7 @@ jobs:
         shell: pwsh
         run: |
           $zip = "otimizador-windows-$env:TAG.zip"
-          Compress-Archive -Path Otimizador.cmd, Otimizador.ps1, README.md, LICENSE -DestinationPath $zip
+          Compress-Archive -Path Otimizador.cmd, Otimizador.ps1, assets, README.md, LICENSE -DestinationPath $zip
           if ($env:ASSINADO -eq '1') {
             $aviso = '> O executável é assinado digitalmente. Free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org).'
           } else {
