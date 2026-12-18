@@ -39,12 +39,120 @@ Add-Type -AssemblyName System.Drawing
 Add-Type -AssemblyName Microsoft.VisualBasic
 # Estilo visual moderno: também necessário para a barra de progresso animada
 [System.Windows.Forms.Application]::EnableVisualStyles()
+
+# ---------- Tela de abertura ----------
+# Aparece logo ao abrir (antes de carregar o resto) e some quando a janela
+# principal é exibida. Não aparece nos modos sem janela.
+$script:Abertura = $null
+$script:LblAbertura = $null
+
+function Mostrar-Abertura {
+    $versao = 'versão em script'
+    $exe = [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
+    if ([System.IO.Path]::GetFileNameWithoutExtension($exe) -notmatch '^(powershell|pwsh)$') {
+        $v = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($exe).FileVersion
+        if ($v) { $versao = 'versão ' + ($v -replace '\.0$', '') }
+    }
+    $f = New-Object System.Windows.Forms.Form
+    $f.Text = 'Otimizador do Windows'
+    $f.FormBorderStyle = 'None'
+    $f.StartPosition = 'CenterScreen'
+    $f.Size = New-Object System.Drawing.Size(500, 250)
+    $f.BackColor = [System.Drawing.Color]::FromArgb(28, 44, 70)
+    $f.ShowInTaskbar = $true
+    $f.Font = New-Object System.Drawing.Font('Segoe UI', 9)
+
+    $faixa = New-Object System.Windows.Forms.Panel
+    $faixa.Dock = 'Top'
+    $faixa.Height = 5
+    $faixa.BackColor = [System.Drawing.Color]::FromArgb(0, 120, 215)
+
+    # Logotipo desenhado: um medidor (velocímetro) com o ponteiro no alto
+    $logo = New-Object System.Windows.Forms.Panel
+    $logo.Location = New-Object System.Drawing.Point(36, 56)
+    $logo.Size = New-Object System.Drawing.Size(76, 76)
+    $logo.Add_Paint({
+        param($s, $e)
+        $g = $e.Graphics
+        $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+        $fundo = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(60, 82, 115), 8)
+        $arco = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(0, 150, 255), 8)
+        $arco.StartCap = 'Round'; $arco.EndCap = 'Round'
+        $ponteiro = New-Object System.Drawing.Pen([System.Drawing.Color]::White, 5)
+        $ponteiro.StartCap = 'Round'; $ponteiro.EndCap = 'Round'
+        $ret = New-Object System.Drawing.Rectangle(8, 8, 60, 60)
+        $g.DrawArc($fundo, $ret, 135, 270)
+        $g.DrawArc($arco, $ret, 135, 200)
+        $g.DrawLine($ponteiro, 38, 38, 56, 22)
+        $g.FillEllipse([System.Drawing.Brushes]::White, 32, 32, 12, 12)
+        $fundo.Dispose(); $arco.Dispose(); $ponteiro.Dispose()
+    })
+
+    $titulo = New-Object System.Windows.Forms.Label
+    $titulo.Text = 'Otimizador do Windows'
+    $titulo.Font = New-Object System.Drawing.Font('Segoe UI', 20, [System.Drawing.FontStyle]::Bold)
+    $titulo.ForeColor = [System.Drawing.Color]::White
+    $titulo.Location = New-Object System.Drawing.Point(128, 58)
+    $titulo.AutoSize = $true
+
+    $sub = New-Object System.Windows.Forms.Label
+    $sub.Text = 'Diagnóstico e limpeza do Windows 10 e 11'
+    $sub.Font = New-Object System.Drawing.Font('Segoe UI', 10)
+    $sub.ForeColor = [System.Drawing.Color]::FromArgb(200, 210, 225)
+    $sub.Location = New-Object System.Drawing.Point(131, 100)
+    $sub.AutoSize = $true
+
+    $script:LblAbertura = New-Object System.Windows.Forms.Label
+    $script:LblAbertura.Text = 'Carregando...'
+    $script:LblAbertura.ForeColor = [System.Drawing.Color]::FromArgb(160, 175, 195)
+    $script:LblAbertura.Location = New-Object System.Drawing.Point(38, 206)
+    $script:LblAbertura.AutoSize = $true
+
+    $lblVersao = New-Object System.Windows.Forms.Label
+    $lblVersao.Text = $versao
+    $lblVersao.ForeColor = [System.Drawing.Color]::FromArgb(120, 138, 165)
+    $lblVersao.AutoSize = $false
+    $lblVersao.TextAlign = 'MiddleRight'
+    $lblVersao.Size = New-Object System.Drawing.Size(200, 20)
+    $lblVersao.Location = New-Object System.Drawing.Point(264, 204)
+
+    $f.Controls.AddRange(@($faixa, $logo, $titulo, $sub, $script:LblAbertura, $lblVersao))
+    $f.Show()
+    $f.Activate()
+    $f.Refresh()
+    $script:Abertura = $f
+}
+
+function Status-Abertura([string]$texto) {
+    if (-not $script:Abertura) { return }
+    $script:LblAbertura.Text = $texto
+    $script:Abertura.Refresh()
+    [System.Windows.Forms.Application]::DoEvents()
+}
+
+function Fechar-Abertura {
+    if (-not $script:Abertura) { return }
+    $script:Abertura.Close()
+    $script:Abertura.Dispose()
+    $script:Abertura = $null
+    $script:LblAbertura = $null
+}
+
+if (-not $LimpezaAutomatica -and -not $Silencioso) {
+    try { Mostrar-Abertura } catch { $script:Abertura = $null }
+}
+Status-Abertura 'Carregando componentes...'
 Add-Type -Name Janela -Namespace Otimizador -MemberDefinition @'
 [DllImport("kernel32.dll")] public static extern IntPtr GetConsoleWindow();
 [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
 [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Auto)]
 public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wParam, string lParam, uint fuFlags, uint uTimeout, out UIntPtr lpdwResult);
 '@
+
+# Esconde a janela preta do console no .ps1 (o Otimizador.exe já abre sem ela)
+if (-not $LimpezaAutomatica -and -not $Silencioso) {
+    [Otimizador.Janela]::ShowWindow([Otimizador.Janela]::GetConsoleWindow(), 0) | Out-Null
+}
 
 $TituloApp = 'Otimizador do Windows'
 # Rodando como Otimizador.exe (PS2EXE) ou como script .ps1?
@@ -2012,12 +2120,12 @@ if ($LimpezaAutomatica) {
 # Administrador
 $principalAtual = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
 if (-not $principalAtual.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    Fechar-Abertura
     [System.Windows.Forms.MessageBox]::Show('Execute como administrador (pelo Otimizador.exe ou pelo Otimizador.cmd).', $TituloApp, 'OK', 'Error') | Out-Null
     exit 0
 }
 
-# Esconde a janela preta do console (a interface é a janela gráfica)
-[Otimizador.Janela]::ShowWindow([Otimizador.Janela]::GetConsoleWindow(), 0) | Out-Null
+Status-Abertura 'Montando a janela...'
 
 $script:Grades = [ordered]@{}
 $script:Abas = @{}
@@ -3236,6 +3344,7 @@ try {
     })
 
     $Form.Add_Shown({
+        Fechar-Abertura
         $script:Form.Activate()
         try { Analisar-Tudo }
         catch { Msg ('Erro ao analisar: {0}' -f $_.Exception.Message) 'OK' 'Error' | Out-Null; Set-Botoes $true }
@@ -3243,6 +3352,7 @@ try {
     })
     [void]$Form.ShowDialog()
 } catch {
+    Fechar-Abertura
     [Otimizador.Janela]::ShowWindow([Otimizador.Janela]::GetConsoleWindow(), 5) | Out-Null
     $erro = 'Erro inesperado: {0}{1}{2}' -f $_.Exception.Message, [Environment]::NewLine, $_.InvocationInfo.PositionMessage
     [System.Windows.Forms.MessageBox]::Show($erro, $TituloApp, 'OK', 'Error') | Out-Null
