@@ -15,9 +15,7 @@ Baixe a versão mais recente na página de **[Releases](https://github.com/giuse
 
 ### Assinatura digital
 
-O pedido de assinatura gratuita para código aberto está em análise na SignPath Foundation. Quando for aprovado, o `Otimizador.exe` passa a sair assinado direto do GitHub Actions. Veja a [política de assinatura](CODE_SIGNING_POLICY.md).
-
-Free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+As versões ainda **não são assinadas**. O projeto vai pedir de novo a assinatura gratuita para código aberto da SignPath Foundation quando tiver mais usuários. O GitHub Actions já está preparado para assinar o `Otimizador.exe` assim que houver um certificado. Veja a [política de assinatura](CODE_SIGNING_POLICY.md).
 
 > Os scripts **SilenciarDefender** e **LimparIA** agora ficam no repositório [utilitarios-windows](https://github.com/giuseppetrevizan/utilitarios-windows).
 
