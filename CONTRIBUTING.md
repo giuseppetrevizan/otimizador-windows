@@ -34,6 +34,7 @@ Ao abrir o pull request, uma verificação automática confere a sintaxe dos scr
 |---------|----------|
 | `Otimizador.ps1` | Programa principal (interface + análise + execução) |
 | `Otimizador.cmd` | Lançador: pede administrador e abre o `.ps1` |
+| `assets/otimizador.ico` | Ícone do programa (embutido no `.exe` e usado pelo `.ps1`) |
 | `.github/workflows/` | Verificação automática e geração do `.exe` nos Releases |
 
 ### Adicionar itens aos catálogos
