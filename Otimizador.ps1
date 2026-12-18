@@ -46,13 +46,19 @@ Add-Type -AssemblyName Microsoft.VisualBasic
 $script:Abertura = $null
 $script:LblAbertura = $null
 
+# Versão do Otimizador.exe ("0.5.5"); vazia na versão em script
+$script:VersaoApp = ''
+try {
+    $exeVersao = [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
+    if ([System.IO.Path]::GetFileNameWithoutExtension($exeVersao) -notmatch '^(powershell|pwsh)$') {
+        $v = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($exeVersao).FileVersion
+        if ($v) { $script:VersaoApp = $v -replace '\.0$', '' }
+    }
+} catch { }
+
 function Mostrar-Abertura {
     $versao = 'versão em script'
-    $exe = [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
-    if ([System.IO.Path]::GetFileNameWithoutExtension($exe) -notmatch '^(powershell|pwsh)$') {
-        $v = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($exe).FileVersion
-        if ($v) { $versao = 'versão ' + ($v -replace '\.0$', '') }
-    }
+    if ($script:VersaoApp) { $versao = 'versão ' + $script:VersaoApp }
     $f = New-Object System.Windows.Forms.Form
     $f.Text = 'Otimizador do Windows'
     $f.FormBorderStyle = 'None'
@@ -3229,6 +3235,7 @@ if ($Silencioso) {
 try {
     $script:Form = New-Object System.Windows.Forms.Form
     $Form.Text = $TituloApp
+    if ($script:VersaoApp) { $Form.Text = '{0} {1}' -f $TituloApp, $script:VersaoApp }
     $Form.Size = New-Object System.Drawing.Size(1240, 780)
     $Form.MinimumSize = New-Object System.Drawing.Size(980, 600)
     $Form.StartPosition = 'CenterScreen'
@@ -3494,6 +3501,12 @@ try {
 
     $Form.Add_Shown({
         Fechar-Abertura
+        # Garantia: se a janela ainda passar da área útil da tela (barra de
+        # tarefas, resolução baixa), maximiza para nada ficar escondido
+        $wa = [System.Windows.Forms.Screen]::FromControl($script:Form).WorkingArea
+        if ($script:Form.WindowState -eq 'Normal' -and ($script:Form.Bottom -gt $wa.Bottom -or $script:Form.Right -gt $wa.Right -or $script:Form.Top -lt $wa.Top)) {
+            $script:Form.WindowState = 'Maximized'
+        }
         $script:Form.Activate()
         try { Analisar-Tudo }
         catch { Msg ('Erro ao analisar: {0}' -f $_.Exception.Message) 'OK' 'Error' | Out-Null; Set-Botoes $true }
