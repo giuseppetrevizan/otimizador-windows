@@ -2049,6 +2049,45 @@ function Set-TarefaAtiva([string]$caminho, [string]$nome, [bool]$ativa) {
     else        { Disable-ScheduledTask -TaskPath $caminho -TaskName $nome -ErrorAction Stop | Out-Null }
 }
 
+# Serviços de que a Restauração do Sistema depende (e as dependências deles)
+# que estão desativados
+function Get-ServicosPontoDesativados {
+    $lista = @()
+    foreach ($n in @('VSS', 'swprv', 'SDRSVC')) {
+        $s = Get-Service -Name $n -ErrorAction SilentlyContinue
+        if (-not $s) { continue }
+        $lista += $s
+        $lista += @($s.ServicesDependedOn)
+    }
+    return @($lista | Where-Object { $_ -and [string]$_.StartType -eq 'Disabled' } | Sort-Object -Property Name -Unique)
+}
+
+# Pergunta e reativa (modo Manual) os serviços desativados. $false = usuário recusou.
+function Reativar-ServicosPonto($desativados) {
+    $nomes = ($desativados | ForEach-Object { '- {0} ({1})' -f $_.DisplayName, $_.Name }) -join "`r`n"
+    $texto = "Para criar o ponto de restauração, o Windows precisa destes serviços, que estão DESATIVADOS neste computador:`r`n`r`n{0}`r`n`r`nReativar em modo Manual? É o padrão do Windows: eles só ligam quando são necessários." -f $nomes
+    if ((Msg $texto 'YesNo' 'Question') -ne [System.Windows.Forms.DialogResult]::Yes) { return $false }
+    foreach ($sv in $desativados) {
+        try {
+            Set-Service -Name $sv.Name -StartupType Manual -ErrorAction Stop
+            Write-Log ('[OK]     Serviço {0} reativado (Manual)' -f $sv.Name)
+        } catch {
+            Write-Log ('[FALHOU] Serviço {0}: {1}' -f $sv.Name, (Resumir-Erro $_.Exception.Message))
+        }
+    }
+    return $true
+}
+
+# Linha de diagnóstico para o registro: como estão os serviços da restauração
+function Get-DiagnosticoPonto {
+    $partes = @()
+    foreach ($n in @('VSS', 'swprv', 'SDRSVC')) {
+        $s = Get-Service -Name $n -ErrorAction SilentlyContinue
+        if ($s) { $partes += ('{0}={1}/{2}' -f $n, $s.StartType, $s.Status) } else { $partes += ('{0}=não existe' -f $n) }
+    }
+    return ($partes -join ', ')
+}
+
 function Tentar-Checkpoint {
     try {
         Checkpoint-Computer -Description 'Otimizador do Windows' -RestorePointType 'MODIFY_SETTINGS' -ErrorAction Stop
@@ -2068,21 +2107,11 @@ function Criar-Ponto {
     }
 
     # 1. Serviços que a Restauração do Sistema precisa
-    $desativados = @(Get-Service -Name 'VSS', 'swprv' -ErrorAction SilentlyContinue | Where-Object { [string]$_.StartType -eq 'Disabled' })
+    $desativados = @(Get-ServicosPontoDesativados)
     if ($desativados.Count -gt 0) {
-        $nomes = ($desativados | ForEach-Object { '- {0} ({1})' -f $_.DisplayName, $_.Name }) -join "`r`n"
-        $texto = "Para criar o ponto de restauração, o Windows precisa destes serviços, que estão DESATIVADOS neste computador:`r`n`r`n{0}`r`n`r`nReativar em modo Manual? É o padrão do Windows: eles só ligam quando são necessários." -f $nomes
-        if ((Msg $texto 'YesNo' 'Question') -ne [System.Windows.Forms.DialogResult]::Yes) {
+        if (-not (Reativar-ServicosPonto $desativados)) {
             Write-Log '[FALHOU] Ponto de restauração: serviços necessários continuam desativados'
             return $false
-        }
-        foreach ($sv in $desativados) {
-            try {
-                Set-Service -Name $sv.Name -StartupType Manual -ErrorAction Stop
-                Write-Log ('[OK]     Serviço {0} reativado (Manual)' -f $sv.Name)
-            } catch {
-                Write-Log ('[FALHOU] Serviço {0}: {1}' -f $sv.Name, (Resumir-Erro $_.Exception.Message))
-            }
         }
     }
 
@@ -2091,9 +2120,19 @@ function Criar-Ponto {
         New-ItemProperty -Path $chave -Name 'SystemRestorePointCreationFrequency' -Value 0 -PropertyType DWord -Force | Out-Null
         $erro = Tentar-Checkpoint
 
-        # 2. Proteção do Sistema desligada no disco
-        if ($erro) {
+        # 2. Erro de serviço desativado que não estava na lista acima
+        if ($erro -and $erro -match 'desabilitad|disabled|0x80070422') {
             Write-Log ('   primeira tentativa falhou: {0}' -f (Resumir-Erro $erro))
+            Write-Log ('   serviços: {0}' -f (Get-DiagnosticoPonto))
+            $desativados = @(Get-ServicosPontoDesativados)
+            if ($desativados.Count -gt 0 -and (Reativar-ServicosPonto $desativados)) {
+                $erro = Tentar-Checkpoint
+            }
+        }
+
+        # 3. Proteção do Sistema desligada no disco
+        if ($erro) {
+            Write-Log ('   tentativa falhou: {0}' -f (Resumir-Erro $erro))
             $texto = "Não foi possível criar o ponto de restauração. Provavelmente a Proteção do Sistema está desligada no disco {0}.`r`n`r`nLigar a Proteção do Sistema? Ela vai usar no máximo 5% do disco para guardar os pontos de restauração." -f $env:SystemDrive
             if ((Msg $texto 'YesNo' 'Question') -eq [System.Windows.Forms.DialogResult]::Yes) {
                 Enable-ComputerRestore -Drive ('{0}\' -f $env:SystemDrive) -ErrorAction Stop
@@ -2106,6 +2145,9 @@ function Criar-Ponto {
 
         if ($erro) {
             Write-Log ('[FALHOU] Ponto de restauração: {0}' -f (Resumir-Erro $erro))
+            if ($erro -match 'desabilitad|disabled|0x80070422') {
+                Write-Log ('   serviços: {0}. Algum serviço do Windows que a Restauração do Sistema usa está desativado (comum depois de outros otimizadores). Veja em services.msc os que estão como "Desativado".' -f (Get-DiagnosticoPonto))
+            }
             return $false
         }
         Write-Log '[OK]     Ponto de restauração criado'
