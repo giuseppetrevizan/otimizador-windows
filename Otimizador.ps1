@@ -355,9 +355,14 @@ $CatalogoProgramas = @(
     @('*Bluetooth*',                      'Driver/software de Bluetooth.',                                       'Cuidado')
 )
 
-# --- Inicialização: padrões reconhecidos (nome ou comando), descrição, nível ---
+# --- Inicialização: padrões reconhecidos (nome da entrada ou do executável), descrição, nível ---
 $CatalogoInicio = @(
-    @('*EdgeAutoLaunch*',   'Abre o Edge escondido junto com o Windows.',                 'Recomendado'),
+    @('*EdgeAutoLaunch*',   'Abre o Edge escondido junto com o Windows. Desativar também desliga a "Inicialização rápida" do Edge, que recriava a entrada (o Edge passa a dizer que é "gerenciado pela organização").', 'Recomendado'),
+    @('*ChromeAutoLaunch*', 'Abre o Chrome junto com o Windows.',                         'Opcional'),
+    @('*AnyDesk*',          'Acesso remoto (AnyDesk). Desativado, o suporte técnico pode não conseguir acessar este PC.',      'Cuidado'),
+    @('*TeamViewer*',       'Acesso remoto (TeamViewer). Desativado, o suporte técnico pode não conseguir acessar este PC.',   'Cuidado'),
+    @('*RustDesk*',         'Acesso remoto (RustDesk). Desativado, o suporte técnico pode não conseguir acessar este PC.',     'Cuidado'),
+    @('*RemoteMaster*',     'Acesso remoto (RemoteMaster). Desativado, o suporte técnico pode não conseguir acessar este PC.', 'Cuidado'),
     @('*Spotify*',          'Spotify abrindo sozinho ao ligar o PC.',                     'Recomendado'),
     @('*Discord*',          'Discord abrindo sozinho ao ligar o PC.',                     'Recomendado'),
     @('*Steam*',            'Steam abrindo sozinho ao ligar o PC.',                       'Recomendado'),
@@ -370,7 +375,8 @@ $CatalogoInicio = @(
     @('*Realtek*',          'Driver de áudio Realtek.',                                   'Cuidado'),
     @('*igfx*',             'Driver de vídeo Intel.',                                     'Cuidado'),
     @('*Nvidia*',           'Driver de vídeo NVIDIA.',                                    'Cuidado'),
-    @('*AMD*',              'Driver de vídeo AMD.',                                       'Cuidado'),
+    @('AMD*',               'Driver de vídeo AMD.',                                       'Cuidado'),
+    @('*Radeon*',           'Driver de vídeo AMD.',                                       'Cuidado'),
     @('*Synaptics*',        'Driver do touchpad.',                                        'Cuidado'),
     @('*SynTP*',            'Driver do touchpad.',                                        'Cuidado'),
     @('*ETDCtrl*',          'Driver do touchpad.',                                        'Cuidado'),
@@ -1644,6 +1650,19 @@ function Set-StartupAtivo($chaveAprov, $nome, [bool]$ativo) {
     New-ItemProperty -Path $chaveAprov -Name $nome -Value $bytes -PropertyType Binary -Force -ErrorAction Stop | Out-Null
 }
 
+# O Edge recria a entrada MicrosoftEdgeAutoLaunch_* (ou a religa) toda vez que
+# abre, enquanto a "Inicialização rápida" (Startup Boost) dele estiver ligada.
+# A política StartupBoostEnabled = 0 desliga o recurso de vez.
+function Test-InicializacaoRapidaEdgeDesligada {
+    return ((Ler-Reg 'HKLM:\SOFTWARE\Policies\Microsoft\Edge' 'StartupBoostEnabled') -eq 0)
+}
+
+function Set-InicializacaoRapidaEdge([bool]$ativa) {
+    $chave = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge'
+    if ($ativa) { Apagar-Reg $chave 'StartupBoostEnabled' }
+    else { Gravar-Reg $chave 'StartupBoostEnabled' 0 'DWord' }
+}
+
 function Get-ItensInicio {
     $aprovBase = 'Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved'
     $fontes = @(
@@ -1671,15 +1690,22 @@ function Get-ItensInicio {
         foreach ($e in $entradas) {
             $nome = $e[0]; $cmd = $e[1]
             if ((Test-Casa $nome $InicioOcultos) -or (Test-Casa $cmd $InicioOcultos)) { continue }
-            $nivel = 'Opcional'; $desc = ''
-            foreach ($c in $CatalogoInicio) {
-                if ($nome -like $c[0] -or $cmd -like $c[0]) { $desc = $c[1]; $nivel = $c[2]; break }
-            }
-            $ativo = Get-StartupAtivo $f.Aprov $nome
-            $dados = @{ Aprov = $f.Aprov; Valor = $nome; Tipo = $f.Tipo; Local = $f.Local; Arquivo = $cmd }
-            # Entrada quebrada: aponta para um programa que não existe mais
             $alvo = $cmd
             if ($f.Tipo -eq 'Pasta') { $alvo = Get-DestinoAtalho $cmd }
+            # Compara com o nome da entrada e o nome do executável, nunca com o caminho
+            # inteiro: '*AMD*' casava com "ProgramData" e marcava qualquer atalho da
+            # pasta Inicializar como driver AMD.
+            $exe = ''
+            if ($alvo) { $exe = @(([string](Split-Comando $alvo)[0]) -split '[\\/]')[-1] }
+            $nivel = 'Opcional'; $desc = ''
+            foreach ($c in $CatalogoInicio) {
+                if ($nome -like $c[0] -or ($exe -and $exe -like $c[0])) { $desc = $c[1]; $nivel = $c[2]; break }
+            }
+            $ativo = Get-StartupAtivo $f.Aprov $nome
+            # O Edge religa a própria entrada enquanto a Inicialização rápida dele estiver ligada
+            if ($nome -like '*EdgeAutoLaunch*' -and -not (Test-InicializacaoRapidaEdgeDesligada)) { $ativo = $true }
+            $dados = @{ Aprov = $f.Aprov; Valor = $nome; Tipo = $f.Tipo; Local = $f.Local; Arquivo = $cmd }
+            # Entrada quebrada: aponta para um programa que não existe mais
             if ($alvo -and (Test-ComandoQuebrado $alvo)) {
                 $textoDesc = 'O programa não existe mais: a entrada só gera erro ou atraso ao ligar o PC.  {0}  -  {1}' -f $f.Onde, $alvo
                 $itens += Novo-Item 'Inicio' $nome $nome $textoDesc 'Programa não encontrado' $AcaoRemoverEntrada 'Recomendado' $true $dados
@@ -1806,7 +1832,17 @@ function Get-ItensLimpeza {
     if (Test-Path -LiteralPath $hiber) {
         $itens += Novo-Item 'Limpeza' 'Hiber' 'Hibernação (hiberfil.sys)' 'Desliga a hibernação e a Inicialização Rápida. Para religar: powercfg /h on' (Format-Tam (Get-TamArquivo $hiber)) 'Desligar' 'Opcional' $false $null
     }
-    $itens += Novo-Item 'Limpeza' 'CompactOS' 'Compactar arquivos do Windows' 'Comprime os arquivos do sistema (CompactOS) sem apagar nada. Pode levar de 10 a 30 minutos. Em PCs muito fracos pode deixar um pouco mais lento.' '2 a 4 GB (estimado)' 'Compactar' 'Opcional' $false $null
+    $itCompact = Novo-Item 'Limpeza' 'CompactOS' 'Compactar arquivos do Windows' 'Comprime os arquivos do sistema (CompactOS) sem apagar nada. Pode levar de 10 a 30 minutos. Em PCs muito fracos pode deixar um pouco mais lento.' '2 a 4 GB (estimado)' 'Compactar' 'Opcional' $false $null
+    # Compactar de novo não libera nada: avisa quando o Otimizador já fez
+    $compactou = [string](Ler-Reg (Join-Path $ChaveOtimizador 'UltimaLimpeza') 'CompactOS')
+    if ($compactou) {
+        try {
+            $quando = [datetime]::Parse($compactou, [Globalization.CultureInfo]::InvariantCulture)
+            $itCompact.Info = 'compactado em {0:dd/MM/yyyy}' -f $quando
+            $itCompact.Estado = 'Já compactado'
+        } catch { }
+    }
+    $itens += $itCompact
     switch ($script:Diag.TipoDiscoSistema) {
         'HDD'   { $infoOtm = 'Desfragmentar (HD)'; $descOtm = 'Reorganiza os arquivos no HD mecânico para a leitura ficar mais rápida. Pode levar horas em discos cheios.' }
         'SSD'   { $infoOtm = 'TRIM (SSD)'; $descOtm = 'Avisa o SSD sobre o espaço livre (TRIM), mantendo a velocidade de gravação. Rápido.' }
@@ -2030,7 +2066,10 @@ function Executar-Item($it) {
         }
         'Inicio'   {
             if ($it.Acao -eq $AcaoRemoverEntrada) { Remover-EntradaInicio $it.Dados }
-            else { Set-StartupAtivo $it.Dados.Aprov $it.Dados.Valor ($it.Acao -eq 'Reativar') }
+            else {
+                Set-StartupAtivo $it.Dados.Aprov $it.Dados.Valor ($it.Acao -eq 'Reativar')
+                if ($it.Id -like '*EdgeAutoLaunch*') { Set-InicializacaoRapidaEdge ($it.Acao -eq 'Reativar') }
+            }
         }
         'App'      { Remover-App $it.Id }
         'Programa' {
@@ -2196,6 +2235,8 @@ function Backup-Registro($sel) {
         foreach ($it in $sel['Inicializacao']) {
             if (-not $chaves.Contains($it.Dados.Aprov)) { [void]$chaves.Add($it.Dados.Aprov) }
             if ($it.Dados.Tipo -eq 'Reg' -and -not $chaves.Contains($it.Dados.Local)) { [void]$chaves.Add($it.Dados.Local) }
+            $politicaEdge = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge'
+            if ($it.Id -like '*EdgeAutoLaunch*' -and -not $chaves.Contains($politicaEdge)) { [void]$chaves.Add($politicaEdge) }
         }
     }
     if ($sel.Contains('Programas')) {
@@ -3280,6 +3321,8 @@ $RotinaAplicar = {
                     return
                 }
             }
+            $usoPonto = $livreAntes - (Get-Livre)
+            if ($usoPonto -gt 50MB) { Write-Log ('   o ponto de restauração ocupou {0} (o Windows apaga os pontos antigos sozinho)' -f (Format-Tam $usoPonto)) }
         }
         $Canal.Item = 'Backup do registro'; $Canal.Dica = ''; $Canal.Pct = -1; $Canal.InicioItem = Get-Date
         try { Backup-Registro $Sel } catch { Write-Log ('[FALHOU] Backup do registro: {0}' -f (Resumir-Erro $_.Exception.Message)) }
@@ -3297,6 +3340,8 @@ $RotinaAplicar = {
                     Executar-Item $it | Out-Null
                     $res.Ok++
                     $ganho = (Get-Livre) - $antes
+                    if ($ganho -gt 0) { $res.Ganho += $ganho }
+                    if ($it.Tipo -eq 'Limpeza') { try { Marcar-LimpezaFeita $it.Id } catch { } }
                     $extra = ''
                     if ($ganho -gt 1MB) { $extra = ' - {0} liberados' -f (Format-Tam $ganho) }
                     Write-Log ('[OK]     {0} / {1}: {2}{3}' -f $Titulos[$k], $it.Acao, $it.Nome, $extra)
@@ -3314,7 +3359,6 @@ $RotinaAplicar = {
             }
         }
         if ($res.Pulados -gt 0) { Write-Log ('Cancelado pelo usuário: {0} item(ns) não foram aplicados.' -f $res.Pulados) }
-        $res.Ganho = (Get-Livre) - $livreAntes
         $txtManuais = ''
         if ($res.Manuais.Count -gt 0) { $txtManuais = ', {0} para fazer à mão' -f $res.Manuais.Count }
         Write-Log ('================ FIM: {0} ok, {1} falha(s){2}, {3} liberados ================' -f $res.Ok, $res.Falhas, $txtManuais, (Format-Tam $res.Ganho))
