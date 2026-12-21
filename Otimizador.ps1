@@ -1969,7 +1969,7 @@ function Executar-Item($it) {
                     else { & $PowerCfg /setactive $GuidEquilibrado 2>&1 | Out-Null }
                 }
                 'Agendamento' {
-                    if ($aplicar) { Criar-LimpezaAgendada } else { Remover-LimpezaAgendada }
+                    if ($aplicar) { Na-Janela 'Criar-LimpezaAgendada' } else { Na-Janela 'Remover-LimpezaAgendada' }
                 }
                 'MenuClassico' {
                     if ($aplicar) {
@@ -2009,8 +2009,7 @@ function Executar-Item($it) {
             }
         }
         'Tarefa' {
-            if ($it.Acao -eq 'Desativar') { Disable-ScheduledTask -TaskPath $it.Dados -TaskName $it.Id -ErrorAction Stop | Out-Null }
-            else                          { Enable-ScheduledTask  -TaskPath $it.Dados -TaskName $it.Id -ErrorAction Stop | Out-Null }
+            Na-Janela 'Set-TarefaAtiva' @([string]$it.Dados, [string]$it.Id, ($it.Acao -ne 'Desativar'))
         }
         'Inicio'   {
             if ($it.Acao -eq $AcaoRemoverEntrada) { Remover-EntradaInicio $it.Dados }
@@ -2035,6 +2034,19 @@ function Executar-Item($it) {
             }
         }
     }
+}
+
+# Executa um comando na sessão principal (a da janela). Os cmdlets do módulo
+# ScheduledTasks falham dentro do trabalhador em segundo plano ("Não é possível
+# recuperar parâmetros dinâmicos"); o trabalhador tem a própria versão desta
+# função, que pede para a janela executar e espera a resposta.
+function Na-Janela([string]$comando, [object[]]$argumentos = @()) {
+    & $comando @argumentos | Out-Null
+}
+
+function Set-TarefaAtiva([string]$caminho, [string]$nome, [bool]$ativa) {
+    if ($ativa) { Enable-ScheduledTask -TaskPath $caminho -TaskName $nome -ErrorAction Stop | Out-Null }
+    else        { Disable-ScheduledTask -TaskPath $caminho -TaskName $nome -ErrorAction Stop | Out-Null }
 }
 
 function Tentar-Checkpoint {
@@ -3055,13 +3067,21 @@ function Msg($texto, $botoes = 'OK', $icone = 'Information', [int]$botaoPadrao =
     $Canal.Resposta = $null
     return $r
 }
+function Na-Janela([string]$comando, [object[]]$argumentos = @()) {
+    $Canal.RespostaJanela = $null
+    $Canal.PedidoJanela = @{ Comando = $comando; Argumentos = $argumentos }
+    while ($null -eq $Canal.RespostaJanela) { Start-Sleep -Milliseconds 100 }
+    $r = $Canal.RespostaJanela
+    $Canal.RespostaJanela = $null
+    if ($r.Erro) { throw $r.Erro }
+}
 '@
 
 function Novo-Trabalhador {
     $script:Canal = [hashtable]::Synchronized(@{
         Logs = New-Object 'System.Collections.Concurrent.ConcurrentQueue[string]'
         Cancelar = $false; N = 0; Item = 'Preparando...'; Dica = ''; Pct = -1; InicioItem = (Get-Date)
-        Status = ''; Pergunta = $null; Resposta = $null; Resultado = $null
+        Status = ''; Pergunta = $null; Resposta = $null; Resultado = $null; PedidoJanela = $null; RespostaJanela = $null
     })
     $rs = [runspacefactory]::CreateRunspace()
     $rs.ApartmentState = 'STA'          # caixas de diálogo do Windows (Lixeira) e COM
@@ -3173,6 +3193,19 @@ function Atualizar-Progresso {
         $script:Relogio.Stop()
         try { $c.Resposta = (Msg $q.Texto $q.Botoes $q.Icone $q.Padrao) }
         catch { $c.Resposta = [System.Windows.Forms.DialogResult]::No }
+        $script:Relogio.Start()
+    }
+    if ($c.PedidoJanela) {
+        $p = $c.PedidoJanela
+        $c.PedidoJanela = $null
+        $script:Relogio.Stop()
+        try {
+            $argsJanela = @($p.Argumentos)
+            & $p.Comando @argsJanela | Out-Null
+            $c.RespostaJanela = @{ Erro = $null }
+        } catch {
+            $c.RespostaJanela = @{ Erro = [string]$_.Exception.Message }
+        }
         $script:Relogio.Start()
     }
     try {
