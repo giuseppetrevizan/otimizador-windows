@@ -573,6 +573,16 @@ function Ler-Reg($caminho, $nome) {
     return $null
 }
 
+# Pastas onde o Otimizador salva o backup do registro e o log. O usuário pode
+# escolher (botão "Pastas de backup e log..."); o padrão é a pasta do programa.
+function Get-PastaConfigurada([string]$nome) {
+    $p = [string](Ler-Reg $ChaveOtimizador $nome)
+    if ($p -and (Test-Path -LiteralPath $p -PathType Container)) { return $p }
+    return $PastaApp
+}
+function Get-PastaBackup { return (Get-PastaConfigurada 'PastaBackup') }
+function Get-PastaLog { return (Get-PastaConfigurada 'PastaLog') }
+
 function Igual-Valor($atual, $esperado) {
     if ($null -eq $atual) { return $false }
     if ($esperado -is [array]) { return ((@($atual) -join ',') -eq (@($esperado) -join ',')) }
@@ -761,6 +771,7 @@ function Novo-Item($tipo, $id, $nome, $desc, $info, $acao, $nivel, $marcar, $dad
         Tipo = $tipo; Id = $id; Nome = $nome; Descricao = $desc; Info = $info
         Acao = $acao; Nivel = $nivel; Marcar = ([bool]$marcar -and -not $otimizado); Dados = $dados
         Otimizado = $otimizado; Estado = $estado
+        Bytes = $null   # espaço que o item libera, quando dá para saber antes
     }
 }
 
@@ -768,6 +779,7 @@ function Novo-Item($tipo, $id, $nome, $desc, $info, $acao, $nivel, $marcar, $dad
 function Novo-ItemLimpeza($id, $nome, $desc, [int64]$tam, $acao, $nivel, [bool]$marcar, [int64]$minimo = 20MB) {
     $limpo = ($tam -lt $minimo)
     $it = Novo-Item 'Limpeza' $id $nome $desc (Format-Tam $tam) $acao $nivel ($marcar -and -not $limpo) $null
+    $it.Bytes = $tam
     if ($limpo) { $it.Estado = 'Já limpo' }
     return $it
 }
@@ -788,7 +800,7 @@ function Msg($texto, $botoes = 'OK', $icone = 'Information', [int]$botaoPadrao =
 }
 
 function Iniciar-Log {
-    if (-not $script:LogArq) { $script:LogArq = Join-Path $PastaApp ('otimizador-{0:yyyyMMdd-HHmmss}.log' -f (Get-Date)) }
+    if (-not $script:LogArq) { $script:LogArq = Join-Path (Get-PastaLog) ('otimizador-{0:yyyyMMdd-HHmmss}.log' -f (Get-Date)) }
 }
 
 # A aba Registro é preenchida pela propriedade Text (e não por AppendText,
@@ -1593,7 +1605,8 @@ function Get-ItensProgramas {
             if ($p.DisplayVersion) { $partes += ('versão {0}' -f $p.DisplayVersion) }
             if ($desc) { $partes += $desc }
             $tam = ''
-            if ($p.EstimatedSize) { $tam = Format-Tam ([double]$p.EstimatedSize * 1KB) }
+            $bytesPrograma = $null
+            if ($p.EstimatedSize) { $bytesPrograma = [int64]([double]$p.EstimatedSize * 1KB); $tam = Format-Tam $bytesPrograma }
             # Programa "fantasma": continua na lista, mas o desinstalador não existe mais.
             # Programas MSI (msiexec) ficam de fora: o Windows Installer cuida deles.
             $desinst = [string]$p.UninstallString
@@ -1607,7 +1620,9 @@ function Get-ItensProgramas {
                 $itens += Novo-Item 'Programa' $nome $nome $textoDesc 'Desinstalador não encontrado' $AcaoRemoverLista 'Recomendado' $true $chave
                 continue
             }
-            $itens += Novo-Item 'Programa' $nome $nome ($partes -join '  -  ') $tam 'Desinstalar' $nivel ($nivel -eq 'Recomendado') $desinst
+            $itPrograma = Novo-Item 'Programa' $nome $nome ($partes -join '  -  ') $tam 'Desinstalar' $nivel ($nivel -eq 'Recomendado') $desinst
+            $itPrograma.Bytes = $bytesPrograma
+            $itens += $itPrograma
         }
     }
     return $itens | Sort-Object -Property @{ Expression = { Ordem-Nivel $_.Nivel } }, Nome
@@ -1828,7 +1843,9 @@ function Get-ItensArquivos {
         if ($f.DirectoryName -like '*\Downloads*' -and @('.exe', '.msi', '.iso', '.zip', '.rar', '.7z') -contains $f.Extension.ToLower() -and $idade -gt 30) {
             $desc = 'Instalador/arquivo antigo na pasta Downloads.  ' + $desc
         }
-        $itens += Novo-Item 'Arquivo' $f.FullName $f.Name $desc (Format-Tam $f.Length) $AcaoLixeira 'Opcional' $false $null
+        $itArquivo = Novo-Item 'Arquivo' $f.FullName $f.Name $desc (Format-Tam $f.Length) $AcaoLixeira 'Opcional' $false $null
+        $itArquivo.Bytes = [int64]$f.Length
+        $itens += $itArquivo
     }
     return $itens
 }
@@ -2188,7 +2205,7 @@ function Backup-Registro($sel) {
     }
     if ($chaves.Count -eq 0) { return }
 
-    $pasta = Join-Path $PastaApp ('backup-registro-{0:yyyyMMdd-HHmmss}' -f (Get-Date))
+    $pasta = Join-Path (Get-PastaBackup) ('backup-registro-{0:yyyyMMdd-HHmmss}' -f (Get-Date))
     New-Item -ItemType Directory -Path $pasta -Force | Out-Null
     $reg = Join-Path $Sys32 'reg.exe'
     $n = 0
@@ -2495,14 +2512,25 @@ function Aplicar-Perfil {
 }
 
 function Atualizar-Contagem {
-    if ($script:Preenchendo) { return }
+    if ($script:Preenchendo -or $script:AtualizandoAcao) { return }
+    Atualizar-AcaoArquivos
     $total = 0
+    $libera = [int64]0; $lixeira = [int64]0; $semTamanho = 0
     foreach ($k in @($script:Grades.Keys)) {
         $g = $script:Grades[$k]
         $n = 0
         $feitos = 0; $pendentes = 0
         foreach ($r in $g.Rows) {
-            if ($r.Cells['Sel'].Value -eq $true) { $n++ }
+            if ($r.Cells['Sel'].Value -eq $true) {
+                $n++
+                $it = $r.Tag
+                if ($null -ne $it.Bytes) {
+                    if ($it.Tipo -eq 'Arquivo' -and $it.Acao -eq $AcaoLixeira) { $lixeira += [int64]$it.Bytes }
+                    else { $libera += [int64]$it.Bytes }
+                } elseif (@('App', 'Limpeza', 'Programa') -contains $it.Tipo -and $it.Acao -ne $AcaoRemoverLista) {
+                    $semTamanho++
+                }
+            }
             if ($r.Tag.Estado) { $feitos++ } elseif ($r.Tag.Nivel -eq 'Recomendado') { $pendentes++ }
         }
         $script:Abas[$k].Text = '{0} ({1}/{2})' -f $script:TitulosAbas[$k], $n, $g.Rows.Count
@@ -2520,7 +2548,13 @@ function Atualizar-Contagem {
             }
         }
     }
-    Set-Status ('{0} item(ns) selecionado(s)   |   Espaço livre em {1} {2}' -f $total, $env:SystemDrive, (Format-Tam (Get-Livre)))
+    $txtLibera = ''
+    if ($libera -gt 0 -or $lixeira -gt 0 -or $semTamanho -gt 0) {
+        $txtLibera = '   |   Vai liberar cerca de {0}' -f (Format-Tam $libera)
+        if ($semTamanho -gt 0) { $txtLibera += ' ou mais' }
+        if ($lixeira -gt 0) { $txtLibera += (' (+ {0} na Lixeira, liberados ao esvaziá-la)' -f (Format-Tam $lixeira)) }
+    }
+    Set-Status ('{0} item(ns) selecionado(s){1}   |   Espaço livre em {2} {3}' -f $total, $txtLibera, $env:SystemDrive, (Format-Tam (Get-Livre)))
 }
 
 function Novo-Botao([string]$texto, [scriptblock]$acao) {
@@ -2669,7 +2703,7 @@ function Corrigir-PathUI {
     $texto = "Adicionar estas pastas do Windows na variável PATH do sistema?`r`n`r`n{0}`r`n`r`nO valor atual é salvo num arquivo de backup antes da alteração." -f ($faltando -join "`r`n")
     if ((Msg $texto 'YesNo' 'Question') -ne [System.Windows.Forms.DialogResult]::Yes) { return }
     Iniciar-Log
-    $backup = Join-Path $PastaApp ('backup-path-{0:yyyyMMdd-HHmmss}.txt' -f (Get-Date))
+    $backup = Join-Path (Get-PastaBackup) ('backup-path-{0:yyyyMMdd-HHmmss}.txt' -f (Get-Date))
     Set-Content -LiteralPath $backup -Value (Get-PathSistema) -Encoding UTF8
     Corrigir-Path $faltando
     Write-Log ('[OK]     PATH corrigido: adicionado {0}. Valor anterior salvo em {1}' -f ($faltando -join ';'), $backup)
@@ -2898,6 +2932,86 @@ function Carregar-Selecao([string]$caminho) {
     Msg $texto | Out-Null
 }
 
+# Janela "Pastas de backup e log": onde salvar o backup do registro e o log
+function Configurar-Pastas {
+    $f = New-Object System.Windows.Forms.Form
+    $f.Text = 'Pastas de backup e log'
+    $f.FormBorderStyle = 'FixedDialog'
+    $f.MaximizeBox = $false; $f.MinimizeBox = $false; $f.ShowIcon = $false; $f.ShowInTaskbar = $false
+    $f.StartPosition = 'CenterParent'
+    $f.Font = New-Object System.Drawing.Font('Segoe UI', 9.5)
+    $f.ClientSize = New-Object System.Drawing.Size(640, 300)
+
+    $info = New-Object System.Windows.Forms.Label
+    $info.Text = 'O ponto de restauração é guardado pelo próprio Windows, numa pasta protegida do disco ' + $env:SystemDrive + ' (System Volume Information), e não dá para mudar o lugar. Aqui você escolhe onde o Otimizador salva os arquivos dele:'
+    $info.Location = New-Object System.Drawing.Point(16, 14)
+    $info.Size = New-Object System.Drawing.Size(608, 58)
+
+    $campos = @{}
+    $y = 80
+    foreach ($def in @(@('PastaBackup', 'Backup do registro (arquivos .reg para desfazer):'), @('PastaLog', 'Registro do que foi feito (arquivo .log):'))) {
+        $lbl = New-Object System.Windows.Forms.Label
+        $lbl.Text = $def[1]
+        $lbl.AutoSize = $true
+        $lbl.Location = New-Object System.Drawing.Point(16, $y)
+        $txt = New-Object System.Windows.Forms.TextBox
+        $txt.ReadOnly = $true
+        $txt.BackColor = [System.Drawing.Color]::White
+        $txt.Text = Get-PastaConfigurada $def[0]
+        $txt.Location = New-Object System.Drawing.Point(16, ($y + 24))
+        $txt.Size = New-Object System.Drawing.Size(500, 26)
+        $btn = New-Object System.Windows.Forms.Button
+        $btn.Text = 'Procurar...'
+        $btn.Location = New-Object System.Drawing.Point(524, ($y + 22))
+        $btn.Size = New-Object System.Drawing.Size(100, 30)
+        $btn.Tag = $txt
+        $btn.Add_Click({
+            param($s, $e)
+            $dlg = New-Object System.Windows.Forms.FolderBrowserDialog
+            $dlg.Description = 'Escolha a pasta'
+            $dlg.SelectedPath = $s.Tag.Text
+            if ($dlg.ShowDialog($s.FindForm()) -eq [System.Windows.Forms.DialogResult]::OK) { $s.Tag.Text = $dlg.SelectedPath }
+            $dlg.Dispose()
+        })
+        $f.Controls.AddRange(@($lbl, $txt, $btn))
+        $campos[$def[0]] = $txt
+        $y += 70
+    }
+
+    $padrao = New-Object System.Windows.Forms.Button
+    $padrao.Text = 'Usar a pasta do programa'
+    $padrao.AutoSize = $true
+    $padrao.Location = New-Object System.Drawing.Point(16, 252)
+    $padrao.Add_Click({ foreach ($t in $campos.Values) { $t.Text = $PastaApp } }.GetNewClosure())
+    $salvar = New-Object System.Windows.Forms.Button
+    $salvar.Text = 'Salvar'
+    $salvar.Size = New-Object System.Drawing.Size(100, 30)
+    $salvar.Location = New-Object System.Drawing.Point(416, 252)
+    $salvar.DialogResult = [System.Windows.Forms.DialogResult]::OK
+    $cancelar = New-Object System.Windows.Forms.Button
+    $cancelar.Text = 'Cancelar'
+    $cancelar.Size = New-Object System.Drawing.Size(100, 30)
+    $cancelar.Location = New-Object System.Drawing.Point(524, 252)
+    $cancelar.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
+    $f.Controls.AddRange(@($info, $padrao, $salvar, $cancelar))
+    $f.AcceptButton = $salvar
+    $f.CancelButton = $cancelar
+
+    if ($f.ShowDialog($script:Form) -eq [System.Windows.Forms.DialogResult]::OK) {
+        foreach ($nome in @($campos.Keys)) {
+            $valor = $campos[$nome].Text
+            try {
+                if (-not $valor -or $valor -eq $PastaApp) { Apagar-Reg $ChaveOtimizador $nome }
+                else { Gravar-Reg $ChaveOtimizador $nome $valor 'String' }
+            } catch {
+                Msg ('Não foi possível salvar a pasta: {0}' -f $_.Exception.Message) 'OK' 'Error' | Out-Null
+            }
+        }
+        Set-Status ('Backup do registro em {0}   |   Log em {1}' -f (Get-PastaBackup), (Get-PastaLog))
+    }
+    $f.Dispose()
+}
+
 # Caixa de mensagem com botões de texto livre. Devolve o índice do botão
 # clicado, ou -1 se a janela for fechada pelo X.
 function Escolher-Opcao([string]$texto, [string[]]$botoes, [int]$padrao = 0, $icone = [System.Drawing.SystemIcons]::Question) {
@@ -3010,7 +3124,9 @@ function Aplicar-Selecionados {
     }
     if ($total -eq 0) { Msg 'Nenhum item marcado.' | Out-Null; return }
 
-    $definitivo = ($sel.Contains('Arquivos') -and $script:ChkDefinitivo.Checked)
+    $qtdDefinitivo = @($sel['Arquivos'] | Where-Object { $_ -and $_.Acao -eq $AcaoExcluir }).Count
+    $qtdLixeira = @($sel['Arquivos'] | Where-Object { $_ -and $_.Acao -eq $AcaoLixeira }).Count
+    $definitivo = ($qtdDefinitivo -gt 0)
     $linhas = @('Os seguintes itens serão processados:', '')
     foreach ($k in @($sel.Keys)) {
         $nomes = @($sel[$k] | Select-Object -First 6 | ForEach-Object { '{0} ({1})' -f $_.Nome, $_.Acao })
@@ -3024,9 +3140,10 @@ function Aplicar-Selecionados {
     if (@($sel['Programas'] | Where-Object { $_ -and $_.Acao -eq 'Desinstalar' }).Count -gt 0) { $linhas += 'Os desinstaladores dos programas abrem um de cada vez: siga as telas de cada um.' }
     if (@($sel['Programas'] | Where-Object { $_ -and $_.Acao -eq $AcaoRemoverLista }).Count -gt 0) { $linhas += 'Programas "fantasma" só saem da lista (o programa já não existe). Há backup do registro.' }
     if ($definitivo) {
-        $linhas += ('ATENÇÃO: os {0} arquivo(s) grande(s) serão EXCLUÍDOS DEFINITIVAMENTE. Eles NÃO vão para a Lixeira e não podem ser recuperados.' -f $sel['Arquivos'].Count)
-    } elseif ($sel.Contains('Arquivos')) {
-        $linhas += 'Os arquivos vão para a Lixeira (dá para recuperar).'
+        $linhas += ('ATENÇÃO: {0} arquivo(s) grande(s) serão EXCLUÍDOS DEFINITIVAMENTE. Eles NÃO vão para a Lixeira e não podem ser recuperados.' -f $qtdDefinitivo)
+    }
+    if ($qtdLixeira -gt 0) {
+        $linhas += ('{0} arquivo(s) grande(s) vão para a Lixeira (dá para recuperar).' -f $qtdLixeira)
     }
     $cuidado = @($sel.Values | ForEach-Object { $_ } | Where-Object { $_.Nivel -eq 'Cuidado' }).Count
     if ($cuidado -gt 0) { $linhas += ('ATENÇÃO: {0} item(ns) marcado(s) como "Cuidado".' -f $cuidado) }
@@ -3048,7 +3165,7 @@ function Aplicar-Selecionados {
     $script:NotaNavegadores = $null
     if ($limparNavegadores -and -not (Resolver-NavegadoresAbertos)) { Set-Status 'Aplicação cancelada.'; return }
 
-    $script:LogArq = Join-Path $PastaApp ('otimizador-{0:yyyyMMdd-HHmmss}.log' -f (Get-Date))
+    $script:LogArq = Join-Path (Get-PastaLog) ('otimizador-{0:yyyyMMdd-HHmmss}.log' -f (Get-Date))
     $script:Provisionados = $null
     Set-Botoes $false
     $script:Tabs.SelectedTab = $script:AbaLog
@@ -3066,7 +3183,7 @@ function Aplicar-Selecionados {
         [void]$ps.AddParameter('Titulos', $script:TitulosAbas).AddParameter('Definitivo', $definitivo)
         $script:Trabalho = @{
             PS = $ps; RS = $rs; Handle = $ps.BeginInvoke(); Inicio = (Get-Date)
-            Total = $total; Definitivo = $definitivo; TemArquivos = $sel.Contains('Arquivos')
+            Total = $total; Definitivo = $definitivo; TemArquivos = ($qtdLixeira -gt 0)
         }
     } catch {
         Write-Log ('[FALHOU] Não foi possível iniciar a execução: {0}' -f $_.Exception.Message)
@@ -3326,17 +3443,24 @@ function Cancelar-Trabalho {
     Write-Log 'Cancelamento pedido: o item atual vai terminar e os demais serão pulados.'
 }
 
+# Com "Excluir definitivamente" ligado, só os arquivos MARCADOS mudam para
+# exclusão definitiva; os outros continuam como "Mover p/ Lixeira".
 function Atualizar-AcaoArquivos {
     $g = $script:Grades['Arquivos']
-    if (-not $g -or -not $script:ChkDefinitivo) { return }
-    $acao = $AcaoLixeira
-    if ($script:ChkDefinitivo.Checked) { $acao = $AcaoExcluir }
-    foreach ($r in $g.Rows) {
-        $r.Tag.Acao = $acao
-        $r.Cells['Acao'].Value = $acao
-        if ($script:ChkDefinitivo.Checked) { $r.Cells['Acao'].Style.ForeColor = $CorRuim }
-        else { $r.Cells['Acao'].Style.ForeColor = [System.Drawing.Color]::Empty }
-    }
+    if (-not $g -or -not $script:ChkDefinitivo -or $script:AtualizandoAcao) { return }
+    $script:AtualizandoAcao = $true
+    try {
+        foreach ($r in $g.Rows) {
+            $acao = $AcaoLixeira
+            if ($script:ChkDefinitivo.Checked -and $r.Cells['Sel'].Value -eq $true) { $acao = $AcaoExcluir }
+            if ($r.Tag.Acao -ne $acao -or [string]$r.Cells['Acao'].Value -ne $acao) {
+                $r.Tag.Acao = $acao
+                $r.Cells['Acao'].Value = $acao
+                if ($acao -eq $AcaoExcluir) { $r.Cells['Acao'].Style.ForeColor = $CorRuim }
+                else { $r.Cells['Acao'].Style.ForeColor = [System.Drawing.Color]::Empty }
+            }
+        }
+    } finally { $script:AtualizandoAcao = $false }
 }
 
 # ---------- Modo -Silencioso: aplica a seleção sem janela ----------
@@ -3445,20 +3569,20 @@ try {
     Nova-Aba 'Tarefas' 'Tarefas agendadas' 'Tarefas que o Windows e outros programas executam sozinhos (telemetria, atualizadores). Podem ser reativadas aqui mesmo.'
     Nova-Aba 'Ajustes' 'Privacidade e ajustes' 'Privacidade, propagandas, IA, desempenho (plano de energia, efeitos visuais) e limpeza automática. Itens já otimizados mostram a ação "Reverter", que volta ao padrão do Windows.'
     Nova-Aba 'Limpeza' 'Limpeza de disco' 'Arquivos que podem ser apagados para liberar espaço, compactação do Windows e otimização do disco. Os tamanhos são estimativas.'
-    Nova-Aba 'Arquivos' 'Arquivos grandes' 'Os 50 maiores arquivos (acima de 100 MB) nas pastas dos usuários: Área de Trabalho, Documentos, Downloads, Vídeos, Imagens, Músicas e OneDrive. Nada vem marcado. Por padrão vão para a Lixeira (dá para recuperar); marque "Excluir definitivamente" para apagar de vez. Dois cliques numa linha abrem a pasta.'
+    Nova-Aba 'Arquivos' 'Arquivos grandes' 'Os 50 maiores arquivos (acima de 100 MB) nas pastas dos usuários: Área de Trabalho, Documentos, Downloads, Vídeos, Imagens, Músicas e OneDrive. Nada vem marcado. Por padrão vão para a Lixeira (dá para recuperar); com "Excluir definitivamente os marcados", só os arquivos marcados são apagados de vez. Dois cliques numa linha abrem a pasta.'
 
     # Arquivos grandes: o usuário escolhe entre Lixeira e exclusão definitiva
     $script:ChkDefinitivo = New-Object System.Windows.Forms.CheckBox
-    $ChkDefinitivo.Text = 'Excluir definitivamente (sem passar pela Lixeira; não dá para recuperar)'
+    $ChkDefinitivo.Text = 'Excluir definitivamente os marcados (sem passar pela Lixeira; não dá para recuperar)'
     $ChkDefinitivo.AutoSize = $true
     $ChkDefinitivo.ForeColor = $CorRuim
     $ChkDefinitivo.Margin = New-Object System.Windows.Forms.Padding(16, 7, 0, 0)
     $ChkDefinitivo.Add_CheckedChanged({
         if ($this.Checked) {
-            $r = Msg ("Os arquivos marcados serão APAGADOS DE VEZ, sem passar pela Lixeira, e não poderão ser recuperados.`r`n`r`nUsar a exclusão definitiva?") 'YesNo' 'Warning' 2
+            $r = Msg ("Os arquivos MARCADOS (agora e os que você marcar depois) serão APAGADOS DE VEZ, sem passar pela Lixeira, e não poderão ser recuperados. Os desmarcados continuam como ""Mover p/ Lixeira"".`r`n`r`nUsar a exclusão definitiva?") 'YesNo' 'Warning' 2
             if ($r -ne [System.Windows.Forms.DialogResult]::Yes) { $this.Checked = $false; return }
         }
-        Atualizar-AcaoArquivos
+        Atualizar-Contagem
     })
     $script:Barras['Arquivos'].Controls.Add($ChkDefinitivo)
     $script:Barras['Arquivos'].Controls.SetChildIndex($ChkDefinitivo, 3)
@@ -3571,9 +3695,16 @@ try {
     $ChkPonto.Checked = $true
     $ChkPonto.AutoSize = $true
     $ChkPonto.Margin = New-Object System.Windows.Forms.Padding(0, 8, 0, 0)
+    $lnkPastas = New-Object System.Windows.Forms.LinkLabel
+    $lnkPastas.Text = 'Pastas de backup e log...'
+    $lnkPastas.AutoSize = $true
+    $lnkPastas.Margin = New-Object System.Windows.Forms.Padding(14, 10, 0, 0)
+    $lnkPastas.Add_LinkClicked({ Configurar-Pastas })
+    [void]$script:Controlaveis.Add($lnkPastas)
     $esquerda.Controls.Add($lblPerfil)
     $esquerda.Controls.Add($CmbPerfil)
     $esquerda.Controls.Add($ChkPonto)
+    $esquerda.Controls.Add($lnkPastas)
 
     $direita = New-Object System.Windows.Forms.FlowLayoutPanel
     $direita.Dock = 'Right'
