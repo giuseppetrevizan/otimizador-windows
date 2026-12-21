@@ -33,7 +33,7 @@ Programa com janela para **Windows 10/11**. Ele faz um diagnóstico completo do 
 2. Dê **dois cliques** em **`Otimizador.exe`** (ou **`Otimizador.cmd`**) e clique em **Sim** no UAC.
 3. Aparece a tela de abertura do Otimizador e, logo depois, a janela principal. Espere a análise terminar (de 30 segundos a alguns minutos). Uma barra de progresso mostra a etapa atual.
 4. Leia a **Visão geral**: o resumo no topo mostra o que é urgente.
-5. Escolha um **perfil** no rodapé ou marque os itens à mão em cada aba. Clicar em qualquer parte da linha (ou apertar **Espaço**) marca ou desmarca. Use o campo **Buscar**, acima das abas, para achar um item pelo nome ou pela descrição em todas as abas (acentos não importam; **Esc** limpa).
+5. Escolha um **perfil** no rodapé ou marque os itens à mão em cada aba. Clicar em qualquer parte da linha (ou apertar **Espaço**) marca ou desmarca. Use o campo **Buscar**, acima das abas, para achar um item pelo nome ou pela descrição em todas as abas (acentos não importam; **Esc** limpa). A barra de baixo mostra quantos itens estão marcados e **quanto espaço eles vão liberar** (arquivos que vão para a Lixeira aparecem à parte, porque só liberam espaço quando ela é esvaziada).
 6. Clique em **Aplicar selecionados**, confira o resumo e confirme.
 7. Acompanhe o progresso (veja abaixo) e a aba **Registro**, que mostra cada passo. No final, o programa oferece reiniciar o computador.
 
@@ -58,8 +58,8 @@ Enquanto os itens são aplicados, a janela continua respondendo e mostra:
 | **Tarefas agendadas** | Tarefas de telemetria e atualizadores de outros programas | Desativa ou reativa |
 | **Privacidade e ajustes** | Telemetria, ID de anúncio, propagandas, apps instalados sozinhos, Widgets, Bing no Iniciar, Game DVR, IA, **plano de energia Alto desempenho**, **efeitos visuais leves**, transparência, **limpeza automática mensal**, **atalhos de acessibilidade** (o aviso das Teclas de Aderência ao apertar Shift 5 vezes), **apps de fabricantes instalados sozinhos**, **extensões dos arquivos** e, no Windows 11, **"Finalizar tarefa"** na barra e **menu de contexto clássico** | Aplica ou reverte cada ajuste |
 | **Limpeza de disco** | Temporários, Windows Update, relatórios de erro, **sobras de atualizações grandes** (`$WinREAgent`, `$SysReset`, `$Windows.~WS`, `$GetCurrent`), **cache dos navegadores** (se algum estiver aberto, pergunta se você fecha, se o Otimizador fecha ou se limpa assim mesmo), lixeira, Windows.old, hibernação, Recall, **compactar o Windows**, **desfragmentar/TRIM** | Apaga ou otimiza e mostra quanto espaço foi liberado |
-| **Arquivos grandes** | Os 50 maiores arquivos (acima de 100 MB) nas pastas dos usuários | Move para a Lixeira ou, com a opção **Excluir definitivamente** marcada, apaga de vez. Dois cliques na linha abrem a pasta do arquivo |
-| **Registro** | Tudo o que foi feito, item por item | Também é salvo em `otimizador-AAAAMMDD-HHMMSS.log` na pasta do programa |
+| **Arquivos grandes** | Os 50 maiores arquivos (acima de 100 MB) nas pastas dos usuários | Move para a Lixeira ou, com a opção **Excluir definitivamente os marcados**, apaga de vez só os arquivos marcados (os outros continuam como "Mover p/ Lixeira"). Dois cliques na linha abrem a pasta do arquivo |
+| **Registro** | Tudo o que foi feito, item por item | Também é salvo em `otimizador-AAAAMMDD-HHMMSS.log` na pasta do programa ou na pasta escolhida em **Pastas de backup e log...** |
 
 ### Botões da Visão geral
 
@@ -147,8 +147,9 @@ Apps essenciais, como Microsoft Store, Segurança do Windows, codecs de vídeo e
 
 - **Ponto de restauração:** a opção "Criar ponto de restauração antes" vem marcada. Se os serviços necessários estiverem desativados ou a Proteção do Sistema estiver desligada, o programa pergunta se pode religá-los (limitando a 5% do disco).
 - **Backup do registro:** antes de aplicar, as chaves que serão alteradas (ajustes, serviços, inicialização e entradas de programas fantasma) são exportadas para uma pasta `backup-registro-AAAAMMDD-HHMMSS`. Para voltar, dê dois cliques no `.reg`.
+- **Onde ficam os arquivos:** pelo link **Pastas de backup e log...**, no rodapé, você escolhe a pasta do backup do registro e a do log (o padrão é a pasta do programa). O ponto de restauração não entra nessa escolha: ele é guardado pelo próprio Windows numa pasta protegida do disco C: e não dá para mudar o lugar.
 - **Reversível pelo próprio programa:** Inicialização, Serviços, Tarefas e Ajustes. Clique em **Analisar novamente**: os itens já otimizados aparecem como **Já otimizado**, com a ação **Desfazer (reativar)** ou **Desfazer (reverter)**.
-- **Arquivos grandes:** por padrão vão para a Lixeira e podem ser recuperados até ela ser esvaziada. Com **Excluir definitivamente** marcado (pede confirmação), são apagados de vez e **não** podem ser recuperados.
+- **Arquivos grandes:** por padrão vão para a Lixeira e podem ser recuperados até ela ser esvaziada. Com **Excluir definitivamente os marcados** ligado (pede confirmação), os arquivos marcados são apagados de vez e **não** podem ser recuperados.
 - **Entradas quebradas:** o Otimizador **não** é um "limpador de registro" genérico (a própria Microsoft não recomenda esse tipo de ferramenta). Ele só remove entradas que comprovadamente apontam para algo que não existe mais: inicialização com o programa apagado e programas fantasma na lista de desinstalação. O caminho é conferido também nas pastas de 32 bits antes de considerar quebrado, e as chaves vão para o backup acima.
 - **Não reversível:** apps removidos (reinstale pela Microsoft Store), programas desinstalados (reinstale pelo instalador) e a limpeza de disco.
 
